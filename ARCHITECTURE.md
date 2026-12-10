@@ -1,7 +1,7 @@
 # Architecture
 
-Only the contracts exist today. Everything else here is the design that later milestones
-implement; [ROADMAP.md](ROADMAP.md) says when.
+`contracts`, `config` and `providers` exist today. Everything else here is the design that
+later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
 
 ## Overview
 
@@ -32,6 +32,7 @@ Each is a package in `derrick_engine`.
 | Module | Responsible for | Not responsible for |
 |---|---|---|
 | `contracts` | Types shared by everything | Behavior |
+| `config` | User settings and API keys | Workspace settings |
 | `runtime` | Agent loop, task lifecycle, limits, cancellation | Running tools directly |
 | `providers` | Model router and adapters; normalization, retries | Deciding what to ask |
 | `instructions` | Loading and ranking trusted instructions | Untrusted content |
@@ -49,6 +50,7 @@ Each is a package in `derrick_engine`.
 2. A module imports another through its package (`derrick_engine.tools`), never its internals
    (`derrick_engine.tools.registry`).
 3. No cycles between modules.
+4. Only `providers` imports model libraries such as `openai`.
 
 `tests/unit/test_architecture.py` enforces these. Also, the engine never prints: in the
 native host, stdout carries the protocol. Ruff enforces that.
@@ -79,6 +81,26 @@ pending ─► running ◄─► waiting_for_permission
 ```
 
 Any unfinished task can also fail or be cancelled.
+
+## Calling models
+
+`create_router(config, api_keys)` builds a `ModelRouter`, the only way the engine calls models.
+The router:
+
+1. finds the provider;
+2. checks that the model supports tools or structured output, if the request needs them, so
+   that unsupported requests are never sent;
+3. streams the response, retrying temporary failures until the first item arrives.
+
+| Provider | API | Where capabilities come from |
+|---|---|---|
+| Ollama | Native | Ollama reports them per model |
+| OpenRouter | OpenAI-style | Its model list |
+| Groq | OpenAI-style | Context size from its model list. Tools assumed, as its docs say all models support them. Structured output must be enabled in config |
+| Any other | OpenAI-style | Config only |
+
+Config can correct any of these for a model. Adapters turn every failure into a
+`ProviderError`. Models' reasoning text is ignored for now.
 
 ## Contracts
 
@@ -128,7 +150,8 @@ their JSON Schema.
 | **Dangerous commands** | Permission check, then sandbox. No sandbox, no terminal tools |
 | **Web page reaches the terminal** through the extension | The host limits browser tasks to browser-safe tools, whatever the client asks for |
 | **Escaping the workspace** by `..` or symlinks | Resolve real paths and check them when opening the file |
-| **Stealing secrets** | The sandbox sees no home directory or API keys. Secrets are kept out of logs and events |
+| **Stealing secrets** | The sandbox sees no home directory or API keys. Secrets are kept out of logs, errors and events. Keys are only sent over HTTPS or to this machine |
+| **Malicious repository** changes a provider's URL to collect keys | Config and `.env` are never read from the workspace |
 | **Sending data out** | No network in the sandbox by default. Network tools need permission |
 | **Other extensions** contacting the host | The native host manifest allows only Derrick's extension ID |
 | **Runaway tasks** | Iteration limits, timeouts and cancellation |

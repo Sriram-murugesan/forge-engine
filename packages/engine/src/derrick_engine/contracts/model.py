@@ -1,6 +1,6 @@
 """The boundary between the engine and language-model providers."""
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from enum import StrEnum
 from typing import Annotated, Literal, Protocol
 
@@ -157,11 +157,13 @@ class ModelProvider(Protocol):
 
     async def capabilities(self, model: str) -> ModelCapabilities: ...
 
-    def stream(self, request: ModelRequest) -> AsyncIterator[ModelStreamItem]:
+    def stream(self, request: ModelRequest) -> AsyncGenerator[ModelStreamItem, None]:
         """Yield any number of text deltas, then exactly one `ModelResponseCompleted`.
 
         Models that cannot stream yield only the final item. Tool calls appear only in
         the final response, so callers never see a partial one.
+
+        Use `contextlib.aclosing`, so that stopping early closes the connection.
         """
         ...
 

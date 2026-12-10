@@ -8,6 +8,9 @@ Dependencies are added when first used, so that each one is there for a reason.
 |---|---|---|
 | Python 3.12+ | Engine | Strong AI ecosystem, async and typing |
 | Pydantic | Contracts | Validates untrusted data and generates JSON Schema |
+| OpenAI Python SDK | OpenRouter, Groq and other OpenAI-style APIs. Its own retries are turned off | Required by the specification |
+| httpx | Ollama's native API | Async, with streaming |
+| PyYAML, python-dotenv | Config files and API keys | |
 | uv | Packages and workspace | One lockfile for all Python packages |
 | Hatchling | Build backend | Standard, and used only when building |
 | Pytest | Tests | |
@@ -17,13 +20,12 @@ Dependencies are added when first used, so that each one is there for a reason.
 
 uv and Hatchling were not in the original specification. Some packaging tool is needed.
 
+The OpenAI SDK brings its own HTTP library, `httpx2`, so two similar ones are installed.
+
 ## Planned
 
 | Technology | Purpose | Milestone |
 |---|---|---|
-| OpenAI Python SDK | OpenRouter and Groq. Its own retries are turned off | 2 |
-| httpx | Ollama's native API | 2 |
-| PyYAML, python-dotenv | Config files and API keys | 2 |
 | bubblewrap (system package) | Linux sandbox | 4 |
 | SQLAlchemy, aiosqlite, SQLite | Audit log, sessions and memory | 4 |
 | Typer, Rich | CLI | 5 |

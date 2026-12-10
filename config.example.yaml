@@ -1,0 +1,35 @@
+# Copy to ~/.config/derrick/config.yaml. Everything here is optional.
+
+# To change model, change this. No code changes are needed.
+default_model:
+  provider: ollama
+  model: qwen3:4b
+
+providers:
+  # ollama, openrouter and groq are built in. List one only to change its settings.
+  ollama:
+    type: ollama
+    base_url: http://localhost:11434
+    context_window: 8192 # in tokens; more needs more memory
+
+  groq:
+    type: groq
+    # The name of an environment variable. Never put the key itself in this file.
+    api_key_env: GROQ_API_KEY
+    models:
+      # Groq doesn't report which models support structured output, so list yours.
+      openai/gpt-oss-20b:
+        structured_output: true
+
+  # Any other server with an OpenAI-style API.
+  lm-studio:
+    type: openai_compatible
+    base_url: http://localhost:1234/v1
+    models:
+      my-local-model:
+        tool_calling: true
+        context_window: 32768
+
+retry:
+  max_attempts: 3
+  max_delay_seconds: 30

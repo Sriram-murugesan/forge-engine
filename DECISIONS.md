@@ -59,7 +59,30 @@ Permissive, with a patent grant.
 The project was first called Forge Engine, but Foundry and Atlassian Forge both install a `forge`
 command. Renamed before the first commit, so nothing needs migrating.
 
+## 016: Config is never read from the workspace
+A downloaded repository could otherwise point a provider at its own server and collect the
+user's API key. Settings and `.env` come only from the user's config directory.
+
+## 017: Providers stream with `AsyncGenerator`
+The contract first said `AsyncIterator`, which can't be closed. Stopping a response early needs
+to close the connection, or a local model would keep generating.
+
+## 018: Retry only before output
+Once any text has arrived, the user may have seen it, and a second attempt would contradict it.
+
+## 019: A supported feature must be known, not guessed
+If Derrick can't tell whether a model supports tools or structured output, it refuses and says
+how to enable it in config. Some providers silently ignore unsupported features, which would be
+harder to diagnose. The cost is some setup for unknown models.
+
+## 020: Responses are validated by Derrick, not the SDK
+The OpenAI SDK doesn't check that responses have the right shape. Derrick validates the fields
+it uses, so a strange response is a clear error instead of a crash.
+
 ## Open questions
+
+- **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead
+  of being cut. They appear in its source code but not its documentation, so need a live test.
 
 - **Name availability.** Alibaba has an older container tool called Derrick, which also uses a
   `derrick` command. Whether the package names are free on PyPI has not been checked. Decide
