@@ -1,0 +1,33 @@
+# Derrick
+
+An open-source, local-first AI agent runtime that isn't tied to any one model.
+
+Derrick will let open-weight models carry out complex tasks using tools, from a terminal or
+a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
+(OpenRouter, Groq) without changing the agent.
+
+> **Status: early foundation (Milestone 1).** The shared data contracts exist. There is no
+> working agent yet. See the [roadmap](ROADMAP.md).
+
+## Development
+
+You need [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+uv run pytest
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for all the checks.
+
+## Documentation
+
+- [PRD.md](PRD.md): what Derrick is for, and what it isn't
+- [ARCHITECTURE.md](ARCHITECTURE.md): modules, dependency rules, security model and risks
+- [TECH_STACK.md](TECH_STACK.md): technology choices
+- [ROADMAP.md](ROADMAP.md): milestones and acceptance criteria
+- [DECISIONS.md](DECISIONS.md): why things are the way they are
+
+## License
+
+[Apache-2.0](LICENSE)

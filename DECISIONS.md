@@ -1,0 +1,66 @@
+# Decisions
+
+Newest last. To change a decision, add a new entry that replaces it.
+
+## 001: A library, not a service
+The CLI and native host each run the engine in-process. This avoids managing and securing a
+background service. The cost is that a task ends when its process does, and the two processes
+share only the database.
+
+## 002: Python packages named `derrick_*`, in a uv workspace
+The original layout would have created top-level imports such as `events` and `runtime`, which
+are likely to clash with other packages. Each package is added in the milestone that needs it.
+
+## 003: Contracts are a module with no internal dependencies
+Types used by several modules live in `contracts`. This prevents most circular imports. A small
+test enforces the rules, rather than another dependency.
+
+## 004: Commands as well as events
+Events only flow from the runtime to interfaces. Approvals and cancellation must flow back, so
+interfaces send commands.
+
+## 005: The host decides where a task came from
+A web page could manipulate a browser task. The native host marks its tasks as `browser` and
+restricts their tools. Commands have no origin field, so a client cannot claim to be the CLI.
+
+## 006: Only `execution` runs tools
+The registry stores tools and `permissions` decides, but only `execution` acts. With one path,
+there is one place to check that permission was enforced.
+
+## 007: Sessions and memory are separate
+Sessions own conversation history. Memory owns facts that outlive it.
+
+## 008: Capabilities belong to models
+Support for tools and structured output differs between models at the same provider.
+
+## 009: Native Ollama API
+Ollama's OpenAI-compatible API can't set the context size per request, so long prompts may be
+silently cut. The cost is a separate adapter.
+
+## 010: Only the router retries
+SDK retries are turned off. Two layers would multiply attempts and break timeouts.
+
+## 011: No sandbox, no terminal tools
+Derrick uses bubblewrap on Linux. Where a sandbox doesn't work, tools that run code are disabled
+rather than run unprotected. macOS and Windows lose terminal tools for now.
+
+## 012: Tool arguments stay raw until parsed
+`ToolCall` keeps the model's arguments as a string. Malformed JSON is common, and this lets the
+runtime show the model its error.
+
+## 013: Strict contracts
+Unknown fields are rejected. For untrusted input, an error is safer than ignoring a field. The
+cost is that changing a serialized field needs a new schema version.
+
+## 014: Apache-2.0
+Permissive, with a patent grant.
+
+## 015: Named Derrick
+The project was first called Forge Engine, but Foundry and Atlassian Forge both install a `forge`
+command. Renamed before the first commit, so nothing needs migrating.
+
+## Open questions
+
+- **Name availability.** Alibaba has an older container tool called Derrick, which also uses a
+  `derrick` command. Whether the package names are free on PyPI has not been checked. Decide
+  before the first release.

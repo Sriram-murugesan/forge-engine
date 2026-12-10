@@ -1,0 +1,25 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Node (Milestone 7)
+node_modules/
+.output/
+.wxt/
+
+# Local Derrick state
+.derrick/
+*.db
+*.db-*

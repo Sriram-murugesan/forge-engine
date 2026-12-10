@@ -1,0 +1,113 @@
+"""Enforces the module dependency rules in ARCHITECTURE.md."""
+
+import ast
+import sys
+from collections.abc import Iterator
+from graphlib import CycleError, TopologicalSorter
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[2] / "packages/engine/src/derrick_engine"
+CONTRACTS_MAY_IMPORT = sys.stdlib_module_names | {"pydantic"}
+
+
+def imported_names(source: str, package: str) -> Iterator[str]:
+    """Yield the dotted name of each import, resolving relative ones against `package`."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                parents = package.split(".")
+                prefix = ".".join(parents[: len(parents) - node.level + 1])
+                base = f"{prefix}.{base}" if base else prefix
+            if base == "derrick_engine":  # `from derrick_engine import x` imports module x
+                yield from (f"{base}.{alias.name}" for alias in node.names)
+            else:
+                yield base
+
+
+def find_violations(root: Path) -> list[str]:
+    """Check an engine source tree, returning one message per broken rule."""
+    violations: list[str] = []
+    dependencies: dict[str, set[str]] = {}
+
+    for path in sorted(root.rglob("*.py")):
+        relative = path.relative_to(root)
+        if len(relative.parts) == 1 and relative.stem == "__init__":
+            continue
+        module = relative.parts[0].removesuffix(".py")
+        package = ".".join(("derrick_engine", *relative.parent.parts))
+        for name in imported_names(path.read_text(), package):
+            parts = name.split(".")
+            if parts[0] != "derrick_engine":
+                if module == "contracts" and parts[0] not in CONTRACTS_MAY_IMPORT:
+                    violations.append(f"{relative}: contracts may not import {name}")
+            elif len(parts) == 1:
+                violations.append(f"{relative}: import a specific module, not derrick_engine")
+            elif parts[1] != module:
+                dependencies.setdefault(module, set()).add(parts[1])
+                if module == "contracts":
+                    violations.append(f"{relative}: contracts may not import {name}")
+                if len(parts) > 2:
+                    violations.append(f"{relative}: {name} is internal to {parts[1]}")
+
+    try:
+        TopologicalSorter(dependencies).prepare()
+    except CycleError as exc:
+        violations.append(f"dependency cycle: {' -> '.join(exc.args[1])}")
+    return violations
+
+
+def test_engine_follows_dependency_rules() -> None:
+    assert list(ROOT.rglob("*.py")), "engine source not found"
+    assert find_violations(ROOT) == []
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({"contracts/a.py": "import httpx"}, "contracts may not import httpx"),
+        (
+            {"contracts/a.py": "from derrick_engine.runtime import x"},
+            "contracts may not import derrick_engine.runtime",
+        ),
+        ({"contracts/a.py": "from ..runtime import x"}, "contracts may not import"),
+        (
+            {"runtime/a.py": "from derrick_engine.tools.registry import x"},
+            "derrick_engine.tools.registry is internal to tools",
+        ),
+        ({"runtime/a.py": "import derrick_engine"}, "import a specific module"),
+        (
+            {
+                "runtime/a.py": "from derrick_engine.tools import x",
+                "tools/a.py": "from derrick_engine import runtime",
+            },
+            "dependency cycle",
+        ),
+    ],
+)
+def test_violations_are_detected(tmp_path: Path, files: dict[str, str], expected: str) -> None:
+    write_tree(tmp_path, files)
+    assert any(expected in violation for violation in find_violations(tmp_path))
+
+
+def test_allowed_imports_pass(tmp_path: Path) -> None:
+    write_tree(
+        tmp_path,
+        {
+            "contracts/a.py": "import json, pydantic\nfrom derrick_engine.contracts.b import x",
+            "providers/a.py": "import httpx\nfrom derrick_engine.contracts import x",
+            "runtime/a.py": "from derrick_engine.providers import x\nfrom .b import y",
+        },
+    )
+    assert find_violations(tmp_path) == []
+
+
+def write_tree(root: Path, files: dict[str, str]) -> None:
+    for name, source in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source)

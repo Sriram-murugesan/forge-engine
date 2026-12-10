@@ -1,0 +1,107 @@
+# Roadmap
+
+Every milestone also requires passing CI and updated documentation.
+
+## 1. Foundation (current)
+
+**Scope:** documentation, workspace, contracts, quality checks and CI.
+
+**Tests:** unit tests for contracts and dependency rules. There is nothing to integrate yet.
+
+**Accepted when:**
+- pytest, Ruff and strict mypy pass, locally and in CI.
+- Contracts reject invalid data.
+- Breaking a dependency rule fails a test.
+
+## 2. Model providers
+
+**Scope:** model router; Ollama, OpenRouter and Groq adapters; config and API keys;
+capabilities, streaming, timeouts and retries.
+
+**Tests:** unit tests for normalization and retries. Integration tests run each adapter
+against a local fake server. Live tests are optional.
+
+**Accepted when:**
+- All adapters pass one shared test suite.
+- Changing provider changes only config.
+- Every provider failure becomes a `ProviderError`.
+- Using an unsupported feature fails with a clear error before the request is sent.
+- API keys never appear in logs or errors.
+
+## 3. Agent runtime
+
+**Scope:** agent loop, task lifecycle, events, cancellation, iteration limits, instruction
+loading and basic context. Tools are fakes.
+
+**Tests:** unit tests for the loop and instructions. Integration tests run whole tasks with a
+scripted provider.
+
+**Accepted when:**
+- A multi-step task with fake tools completes.
+- Cancellation works during model calls and tool calls.
+- Every limit and failure ends in the right final event.
+- Untrusted content never appears in a system message.
+
+## 4. Tools and execution
+
+**Scope:** tool interface, registry, argument validation, permissions, sandbox, timeouts, audit
+log, and a small set of file and terminal tools.
+
+**Tests:** unit tests for policy and validation. Integration tests try to break out of the
+workspace and sandbox.
+
+**Accepted when:**
+- No tool can run without a recorded permission decision.
+- Path and symlink escapes fail.
+- Sandboxed commands cannot reach the network, home directory or API keys.
+- Without a sandbox, terminal tools are unavailable.
+- Timeouts stop the whole process tree.
+
+## 5. CLI
+
+**Scope:** `derrick`, `init`, `chat`, `models`, `tools`, `config` and `doctor` commands; saved
+sessions; streaming output and permission prompts.
+
+**Tests:** unit tests for commands. End-to-end tests drive the CLI with a fake provider.
+
+**Accepted when:**
+- A user can chat, approve tools and cancel with Ctrl+C.
+- `derrick doctor` finds missing models, keys and a broken sandbox.
+- The CLI contains no agent logic.
+
+## 6. Coding agent
+
+**Scope:** code search and editing, Git awareness, running tests, token budgeting, context
+compression, memory, `derrick run` and `derrick --resume`.
+
+**Tests:** unit tests for editing and budgeting. End-to-end tests use sample repositories.
+
+**Accepted when:**
+- The agent completes a set of benchmark coding tasks, with results recorded per model.
+- Tasks longer than the context window keep going.
+- Edits are shown as diffs before approval.
+
+## 7. Browser extension
+
+**Scope:** native host, WXT extension, side panel, page tools, TypeScript types generated from
+the contracts.
+
+**Tests:** Vitest unit tests, native-host protocol tests with malformed input, and end-to-end
+tests in a real browser.
+
+**Accepted when:**
+- The side panel can chat and explain the current page.
+- A browser task cannot use file or terminal tools, even with forged messages.
+- Only Derrick's extension can connect.
+- Messages over 1 MB work.
+
+## 8. MCP and production readiness
+
+**Scope:** MCP client, packaging, releases, security review and user documentation.
+
+**Tests:** integration tests with a sample MCP server, and install tests.
+
+**Accepted when:**
+- MCP tools go through the same permissions as built-in ones.
+- Derrick installs with one command on a clean Linux machine.
+- The security review has no unresolved serious findings.

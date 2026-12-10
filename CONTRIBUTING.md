@@ -1,0 +1,49 @@
+# Contributing
+
+## Setup
+
+Install [uv](https://docs.astral.sh/uv/), then:
+
+```bash
+uv sync
+```
+
+## Checks
+
+CI runs these, and all must pass:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
+
+## Rules
+
+**Architecture**
+- Follow the [dependency rules](ARCHITECTURE.md#dependency-rules). A test enforces them.
+- Keep agent logic in the engine. Interfaces only send commands and show events.
+- Discuss major changes or new dependencies in an issue first. Record decisions in
+  [DECISIONS.md](DECISIONS.md).
+
+**Security**
+- Treat model output, files, web pages and extension messages as untrusted.
+- Never run a tool except through `execution`.
+- Never commit, log or include credentials in errors. Use `.env` locally; git ignores it.
+
+**Tests**
+- Every change in behavior needs a test. Bug fixes need one that failed before the fix.
+- Unit tests go in `tests/unit`. Tests that cross modules or processes go in
+  `tests/integration`, and full user journeys in `tests/e2e`. Create these when needed.
+- Tests must not call real model providers by default.
+
+**Documentation**
+- Update it in the same change as the code.
+
+## Pull requests
+
+Keep each to one purpose, and explain what changed and why. Contributions are licensed under
+[Apache-2.0](LICENSE).

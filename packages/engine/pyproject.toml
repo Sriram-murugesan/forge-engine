@@ -1,0 +1,15 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "derrick-engine"
+version = "0.1.0"
+description = "Model-independent AI agent runtime"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.9,<3"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/derrick_engine"]
