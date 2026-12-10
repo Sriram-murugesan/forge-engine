@@ -129,7 +129,10 @@ class TestSecrets:
         result = await run(f"cat {private_home}/derrick-test-key; ls /home /root")
         assert SECRET not in result.output
         assert result.output.count("No such file") == 3
-        assert (await run("find / -name derrick-test-key 2> /dev/null")).output == ""
+        # System directories are skipped because they can be huge.
+        skip = "-path /usr -prune -o -path /proc -prune"
+        found = await run(f"find / {skip} -o -name derrick-test-key -print 2> /dev/null")
+        assert found.output == ""
 
     async def test_no_neighbors(self, run: Runner, workspace: Path) -> None:
         (workspace.parent / "secret").write_text(SECRET)
