@@ -6,8 +6,8 @@ Derrick will let open-weight models carry out complex tasks using tools, from a 
 a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
 (OpenRouter, Groq) without changing the agent.
 
-> **Status: early foundation (Milestone 1).** The shared data contracts exist. There is no
-> working agent yet. See the [roadmap](ROADMAP.md).
+> **Status: early development.** Derrick can call models (Milestone 2). There is no working
+> agent yet. See the [roadmap](ROADMAP.md).
 
 ## Development
 
@@ -19,6 +19,13 @@ uv run pytest
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for all the checks.
+
+## Configuration
+
+Settings are optional, and live in `~/.config/derrick/`:
+
+- `config.yaml`: providers and models. Start from [config.example.yaml](config.example.yaml).
+- `.env`: API keys. Start from [.env.example](.env.example).
 
 ## Documentation
 

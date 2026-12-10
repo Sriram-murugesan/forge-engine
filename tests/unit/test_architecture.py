@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).parents[2] / "packages/engine/src/derrick_engine"
+MODEL_LIBRARIES = {"openai", "ollama", "groq", "anthropic"}
 CONTRACTS_MAY_IMPORT = sys.stdlib_module_names | {"pydantic"}
 
 
@@ -42,7 +43,9 @@ def find_violations(root: Path) -> list[str]:
         package = ".".join(("derrick_engine", *relative.parent.parts))
         for name in imported_names(path.read_text(), package):
             parts = name.split(".")
-            if parts[0] != "derrick_engine":
+            if parts[0] in MODEL_LIBRARIES and module != "providers":
+                violations.append(f"{relative}: only providers may import {name}")
+            elif parts[0] != "derrick_engine":
                 if module == "contracts" and parts[0] not in CONTRACTS_MAY_IMPORT:
                     violations.append(f"{relative}: contracts may not import {name}")
             elif len(parts) == 1:
@@ -79,6 +82,7 @@ def test_engine_follows_dependency_rules() -> None:
             {"runtime/a.py": "from derrick_engine.tools.registry import x"},
             "derrick_engine.tools.registry is internal to tools",
         ),
+        ({"runtime/a.py": "import openai"}, "only providers may import openai"),
         ({"runtime/a.py": "import derrick_engine"}, "import a specific module"),
         (
             {

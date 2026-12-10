@@ -38,7 +38,12 @@ To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
 - Every change in behavior needs a test. Bug fixes need one that failed before the fix.
 - Unit tests go in `tests/unit`. Tests that cross modules or processes go in
   `tests/integration`, and full user journeys in `tests/e2e`. Create these when needed.
-- Tests must not call real model providers by default.
+- Tests must not call real model providers by default. To try one that you have configured:
+
+  ```bash
+  DERRICK_LIVE_MODEL=ollama/qwen3:4b uv run pytest -m live
+  ```
+- New providers must pass `tests/integration/test_providers.py`. Add a dialect for them.
 
 **Documentation**
 - Update it in the same change as the code.

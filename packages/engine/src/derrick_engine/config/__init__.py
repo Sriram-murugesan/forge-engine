@@ -1,0 +1,32 @@
+"""User settings and API keys."""
+
+from derrick_engine.config.loading import ConfigError, config_dir, load_api_keys, load_config
+from derrick_engine.config.settings import (
+    CapabilityOverrides,
+    Config,
+    GroqSettings,
+    OllamaSettings,
+    OpenAICompatibleSettings,
+    OpenRouterSettings,
+    ProviderSettings,
+    RetrySettings,
+    TimeoutSettings,
+    is_loopback,
+)
+
+__all__ = [
+    "CapabilityOverrides",
+    "Config",
+    "ConfigError",
+    "GroqSettings",
+    "OllamaSettings",
+    "OpenAICompatibleSettings",
+    "OpenRouterSettings",
+    "ProviderSettings",
+    "RetrySettings",
+    "TimeoutSettings",
+    "config_dir",
+    "is_loopback",
+    "load_api_keys",
+    "load_config",
+]

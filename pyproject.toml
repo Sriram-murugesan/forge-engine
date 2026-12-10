@@ -6,7 +6,12 @@ requires-python = ">=3.12"
 dependencies = ["derrick-engine"]
 
 [dependency-groups]
-dev = ["mypy>=1.11", "pytest>=8.3", "ruff>=0.6"]
+dev = [
+    "mypy>=1.11",
+    "pytest>=8.3",
+    "ruff>=0.6",
+    "types-pyyaml>=6.0.12.20261206",
+]
 
 [tool.uv]
 package = false
@@ -19,7 +24,9 @@ derrick-engine = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config"]
+pythonpath = ["."]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-m", "not live"]
+markers = ["live: calls a real model provider; see CONTRIBUTING.md"]
 filterwarnings = ["error"]
 xfail_strict = true
 
@@ -33,10 +40,12 @@ target-version = "py312"
 select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PTH", "RUF", "S", "SIM", "T20", "UP", "W"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"] # assert is how pytest tests work
+"tests/**" = ["S101", "S105"] # tests use assert, and fake secrets
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 files = ["packages/engine/src", "tests"]
+mypy_path = ["packages/engine/src"]
+explicit_package_bases = true
 plugins = ["pydantic.mypy"]

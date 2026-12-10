@@ -2,7 +2,7 @@
 
 Every milestone also requires passing CI and updated documentation.
 
-## 1. Foundation (current)
+## 1. Foundation (done)
 
 **Scope:** documentation, workspace, contracts, quality checks and CI.
 
@@ -13,7 +13,7 @@ Every milestone also requires passing CI and updated documentation.
 - Contracts reject invalid data.
 - Breaking a dependency rule fails a test.
 
-## 2. Model providers
+## 2. Model providers (built; Ollama not yet tried for real)
 
 **Scope:** model router; Ollama, OpenRouter and Groq adapters; config and API keys;
 capabilities, streaming, timeouts and retries.

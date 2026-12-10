@@ -9,7 +9,13 @@ description = "Model-independent AI agent runtime"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
-dependencies = ["pydantic>=2.9,<3"]
+dependencies = [
+    "httpx>=0.29,<1",
+    "openai>=3.66,<4",
+    "pydantic>=2.9,<3",
+    "python-dotenv>=1.2,<2",
+    "pyyaml>=6.0,<7",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/derrick_engine"]

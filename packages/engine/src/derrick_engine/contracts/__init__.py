@@ -7,6 +7,7 @@ standard library.
 from derrick_engine.contracts._base import (
     Contract,
     JsonObject,
+    NonEmptyStr,
 )
 from derrick_engine.contracts.commands import (
     AGENT_COMMAND_ADAPTER,
@@ -96,6 +97,7 @@ __all__ = [
     "ModelResponseCompleted",
     "ModelStreamItem",
     "ModelTextDelta",
+    "NonEmptyStr",
     "Permission",
     "PermissionDecision",
     "PermissionRequested",
