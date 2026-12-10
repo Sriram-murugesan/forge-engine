@@ -30,6 +30,18 @@ providers:
         tool_calling: true
         context_window: 32768
 
+# What needs your permission: allow, ask or deny. These are the defaults.
+permissions:
+  filesystem.read: allow # within the workspace
+  filesystem.write: ask
+  process.execute: ask
+  network.access: ask
+
+sandbox:
+  # Directories of programs that commands may use. System programs and well-known
+  # development tools, such as uv, cargo and nvm, are already included.
+  programs: []
+
 retry:
   max_attempts: 3
   max_delay_seconds: 30

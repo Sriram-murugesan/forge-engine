@@ -1,12 +1,14 @@
 """The shape of the config file."""
 
+from enum import StrEnum
 from ipaddress import ip_address
+from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, Field, model_validator
 
-from derrick_engine.contracts import Contract, ModelRef, NonEmptyStr
+from derrick_engine.contracts import Contract, ModelRef, NonEmptyStr, Permission
 
 
 def is_loopback(url: str) -> bool:
@@ -105,6 +107,22 @@ type ProviderSettings = Annotated[
 ]
 
 
+class PermissionRule(StrEnum):
+    ALLOW = "allow"
+    ASK = "ask"
+    DENY = "deny"
+
+
+def _default_permissions() -> dict[Permission, PermissionRule]:
+    rules = dict.fromkeys(Permission, PermissionRule.ASK)
+    return rules | {Permission.FILESYSTEM_READ: PermissionRule.ALLOW}
+
+
+class SandboxSettings(Contract):
+    programs: tuple[Path, ...] = ()
+    """Directories of programs that commands may use, besides the system's and well-known tools."""
+
+
 def _default_providers() -> dict[str, Any]:
     return {
         "ollama": OllamaSettings(),
@@ -118,6 +136,15 @@ class Config(Contract):
     providers: dict[NonEmptyStr, ProviderSettings] = Field(default_factory=_default_providers)
     """Added to the built-in providers, replacing any of the same name."""
     retry: RetrySettings = RetrySettings()
+    permissions: dict[Permission, PermissionRule] = Field(default_factory=_default_permissions)
+    """Added to the defaults: reading files is allowed, and anything else asks."""
+    sandbox: SandboxSettings = SandboxSettings()
+
+    @model_validator(mode="after")
+    def _keep_default_permissions(self) -> Self:
+        for permission, rule in _default_permissions().items():
+            self.permissions.setdefault(permission, rule)
+        return self
 
     @model_validator(mode="before")
     @classmethod

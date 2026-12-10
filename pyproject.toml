@@ -41,11 +41,12 @@ select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PTH", "RUF", "S", "SIM", "T20
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105"] # tests use assert, and fake secrets
+"examples/**" = ["T201"] # they are for people to run
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["packages/engine/src", "tests"]
+files = ["packages/engine/src", "tests", "examples"]
 mypy_path = ["packages/engine/src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]

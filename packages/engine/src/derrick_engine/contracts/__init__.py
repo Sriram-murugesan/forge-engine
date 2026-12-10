@@ -9,6 +9,7 @@ from derrick_engine.contracts._base import (
     JsonObject,
     NonEmptyStr,
     new_id,
+    utc_now,
 )
 from derrick_engine.contracts.commands import (
     AGENT_COMMAND_ADAPTER,
@@ -132,4 +133,5 @@ __all__ = [
     "ToolMessage",
     "UserMessage",
     "new_id",
+    "utc_now",
 ]

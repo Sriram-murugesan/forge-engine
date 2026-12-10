@@ -10,6 +10,8 @@ import pytest
 
 ROOT = Path(__file__).parents[2] / "packages/engine/src/derrick_engine"
 MODEL_LIBRARIES = {"openai", "ollama", "groq", "anthropic"}
+# Untrusted text must stay out of system messages, and tools can't run without a context.
+CREATED_ONLY_BY = {"SystemMessage": "instructions", "ToolContext": "execution"}
 CONTRACTS_MAY_IMPORT = sys.stdlib_module_names | {"pydantic"}
 
 
@@ -30,10 +32,10 @@ def imported_names(source: str, package: str) -> Iterator[str]:
                 yield base
 
 
-def creates_system_message(source: str) -> bool:
-    """Whether the source calls `SystemMessage(...)`. Matching one in a `case` is fine."""
+def creates(name: str, source: str) -> bool:
+    """Whether the source calls `name(...)`. Matching one in a `case` is fine."""
     return any(
-        isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "SystemMessage"
+        isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == name
         for node in ast.walk(ast.parse(source))
     )
 
@@ -50,8 +52,9 @@ def find_violations(root: Path) -> list[str]:
         module = relative.parts[0].removesuffix(".py")
         package = ".".join(("derrick_engine", *relative.parent.parts))
         source = path.read_text()
-        if module not in ("contracts", "instructions") and creates_system_message(source):
-            violations.append(f"{relative}: only instructions may create a SystemMessage")
+        for name, owner in CREATED_ONLY_BY.items():
+            if module not in ("contracts", owner) and creates(name, source):
+                violations.append(f"{relative}: only {owner} may create a {name}")
         for name in imported_names(source, package):
             parts = name.split(".")
             if parts[0] in MODEL_LIBRARIES and module != "providers":
@@ -94,6 +97,7 @@ def test_engine_follows_dependency_rules() -> None:
             "derrick_engine.tools.registry is internal to tools",
         ),
         ({"runtime/a.py": "SystemMessage(content=x)"}, "only instructions may create"),
+        ({"runtime/a.py": "ToolContext(x, y)"}, "only execution may create"),
         ({"runtime/a.py": "import openai"}, "only providers may import openai"),
         ({"runtime/a.py": "import derrick_engine"}, "import a specific module"),
         (

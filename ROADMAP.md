@@ -28,7 +28,7 @@ against a local fake server. Live tests are optional.
 - Using an unsupported feature fails with a clear error before the request is sent.
 - API keys never appear in logs or errors.
 
-## 3. Agent runtime (built)
+## 3. Agent runtime (done)
 
 **Scope:** agent loop, task lifecycle, events, cancellation, iteration limits, instruction
 loading and basic context. Tools are fakes.
@@ -42,7 +42,7 @@ scripted provider.
 - Every limit and failure ends in the right final event.
 - Untrusted content never appears in a system message.
 
-## 4. Tools and execution
+## 4. Tools and execution (built)
 
 **Scope:** tool interface, registry, argument validation, permissions, sandbox, timeouts, audit
 log, and a small set of file and terminal tools.
@@ -53,7 +53,8 @@ workspace and sandbox.
 **Accepted when:**
 - No tool can run without a recorded permission decision.
 - Path and symlink escapes fail.
-- Sandboxed commands cannot reach the network, home directory or API keys.
+- Sandboxed commands cannot reach the network, the user's files or API keys.
+- Files that hold secrets cannot be read, and commands cannot use up the machine.
 - Without a sandbox, terminal tools are unavailable.
 - Repeating a denied call doesn't ask the user again. Real models do this.
 - Timeouts stop the whole process tree.
@@ -69,6 +70,8 @@ sessions; streaming output and permission prompts.
 - A user can chat, approve tools and cancel with Ctrl+C.
 - `derrick doctor` finds missing models, keys and a broken sandbox.
 - The CLI contains no agent logic.
+- Approving a workspace covers the content of its `DERRICK.md`. If that changes, it asks again.
+- Tool arguments are shown safely, so a model can't disguise what it is asking to do.
 
 ## 6. Coding agent
 

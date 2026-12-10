@@ -94,11 +94,37 @@ changes predictable. The cost is speed.
 ## 024: Only the `instructions` module creates system messages
 A test enforces this. It is easier to check than reviewing every use for untrusted text.
 
+## 025: The sandbox is tried, not just looked for
+Some systems install bubblewrap but block it. Derrick runs a command in it at startup, and has no
+terminal tool unless that works. In CI, a broken sandbox fails the tests instead of skipping them.
+
+## 026: All of `.git` is read-only in the sandbox
+Protecting only hooks and config isn't enough: a test showed that a command could rename `.git` and
+make a new one. The cost is that commands can't commit.
+
+## 027: Reading files in the workspace doesn't ask
+The user chose the workspace, and constant questions teach people to approve without reading. The
+cost is that they are sent to the model provider without asking, except for secrets (029). Config can
+change this.
+
+## 028: A command that fails is an error with output
+A non-zero exit code is reported to the model as an error, along with whatever was printed.
+
+## 029: Files that hold secrets are off limits
+Asking wouldn't work for commands, which can read any file in the workspace, so these files are
+emptied in the sandbox and refused by the file tools. Keys in other files are removed from tool
+output by their format. A file can't then be written with the placeholder, which would destroy the
+key. The cost is that a program that needs its `.env` won't work in the sandbox.
+
+## 030: systemd limits what commands use
+Limits set on a process don't apply to what it starts, so a command could get around them by starting
+more. Linux control groups cover everything, and `systemd-run` sets one up without administrator
+rights. It is not required: without it, Derrick falls back to limits on each process.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead
   of being cut. They appear in its source code but not its documentation, so need a live test.
-
 - **Name availability.** Alibaba has an older container tool called Derrick, which also uses a
   `derrick` command. Whether the package names are free on PyPI has not been checked. Decide
   before the first release.
