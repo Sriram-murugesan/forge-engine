@@ -1,0 +1,295 @@
+"""The agent loop."""
+
+import asyncio
+from collections.abc import Callable, Sequence
+from contextlib import aclosing
+from pathlib import Path
+from time import monotonic
+from typing import Any
+
+from derrick_engine.context import Conversation
+from derrick_engine.contracts import (
+    AgentEvent,
+    AgentTask,
+    ExecutionResult,
+    ExecutionStatus,
+    FailureReason,
+    FinishReason,
+    ModelCallCompleted,
+    ModelCallFailed,
+    ModelRequest,
+    ModelResponse,
+    ModelTextDelta,
+    Permission,
+    PermissionDecision,
+    PermissionRequested,
+    PermissionResolved,
+    ProviderError,
+    ProviderErrorKind,
+    SystemMessage,
+    TaskCancelled,
+    TaskCompleted,
+    TaskFailed,
+    TaskStarted,
+    TaskStatus,
+    TextDelta,
+    ToolCall,
+    ToolCallRequested,
+    ToolDefinition,
+    ToolExecutionFinished,
+    ToolExecutionProgress,
+    ToolExecutionStarted,
+    ToolExecutor,
+    new_id,
+)
+from derrick_engine.instructions import load_system_message
+from derrick_engine.providers import ModelRouter
+
+# How many times in a row to try again when a model produces something unusable.
+MAX_MODEL_MISTAKES = 2
+
+
+class TaskStoppedError(Exception):
+    """A task reached a limit or otherwise could not continue."""
+
+    def __init__(self, reason: FailureReason, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class TaskRun:
+    """One task, from start to finish."""
+
+    def __init__(
+        self,
+        task: AgentTask,
+        *,
+        models: ModelRouter,
+        tools: ToolExecutor,
+        conversation: Conversation,
+        publish: Callable[[AgentEvent], None],
+        trusted_workspace: Path | None,
+        user_directory: Path | None,
+    ) -> None:
+        self.task = task
+        self._models = models
+        self._tools = tools
+        self._conversation = conversation
+        self._publish = publish
+        self._trusted_workspace = trusted_workspace
+        self._user_directory = user_directory
+        self._sequence = 0
+        self._permission_requests: dict[str, asyncio.Future[PermissionDecision]] = {}
+
+    # Starting and ending. These never wait, so cannot be interrupted.
+
+    def begin(self, request_id: str) -> None:
+        self._conversation.add_prompt(self.task.prompt)
+        self.emit(TaskStarted, request_id=request_id)
+        self._set_status(TaskStatus.RUNNING)
+
+    def end_completed(self, text: str) -> None:
+        self._end(TaskStatus.COMPLETED, TaskCompleted, text=text)
+
+    def end_failed(self, reason: FailureReason, message: str) -> None:
+        self._end(TaskStatus.FAILED, TaskFailed, reason=reason, message=message)
+
+    def end_cancelled(self) -> None:
+        self._end(TaskStatus.CANCELLED, TaskCancelled)
+
+    def _end(self, status: TaskStatus, event: type[AgentEvent], **fields: Any) -> None:
+        self._conversation.end_task()
+        self.emit(event, **fields)
+        self._set_status(status)
+
+    def _set_status(self, status: TaskStatus) -> None:
+        self.task = self.task.with_status(status)
+
+    def emit(self, event: type[AgentEvent], **fields: Any) -> None:
+        if self.task.status.is_terminal:
+            return  # a tool left something running that is still reporting
+        self._publish(event(task_id=self.task.id, sequence=self._sequence, **fields))
+        self._sequence += 1
+
+    # The loop.
+
+    async def execute(self) -> str:
+        """Run the task and return the model's answer."""
+        seconds = self.task.limits.timeout_seconds
+        try:
+            async with asyncio.timeout(seconds) as deadline:
+                return await self._loop()
+        except TimeoutError:
+            if not deadline.expired():
+                raise
+            raise TaskStoppedError(
+                FailureReason.TIMEOUT, f"stopped after {seconds:g} seconds"
+            ) from None
+
+    async def _loop(self) -> str:
+        system = await asyncio.to_thread(
+            load_system_message, self._trusted_workspace, user_directory=self._user_directory
+        )
+        tools = tuple(self._tools.definitions(self.task))
+        limit = self.task.limits.max_iterations
+        mistakes = 0
+        for iteration in range(1, limit + 1):
+            try:
+                response = await self._call_model(iteration, system, tools)
+            except ProviderError as error:
+                mistakes += 1
+                will_retry = (
+                    error.kind is ProviderErrorKind.INVALID_RESPONSE
+                    and mistakes <= MAX_MODEL_MISTAKES
+                    and iteration < limit
+                )
+                self.emit(
+                    ModelCallFailed, iteration=iteration, message=str(error), will_retry=will_retry
+                )
+                if not will_retry:
+                    raise
+                continue
+            mistakes = 0
+
+            calls = self._conversation.add_response(response)
+            if response.finish_reason is FinishReason.CONTENT_FILTER:
+                raise TaskStoppedError(
+                    FailureReason.CONTENT_FILTER, "the provider blocked the model's response"
+                )
+            if not calls:
+                if response.finish_reason is FinishReason.LENGTH:
+                    raise TaskStoppedError(
+                        FailureReason.OUTPUT_LIMIT, "the model's answer was too long"
+                    )
+                return response.text
+            if iteration == limit:
+                break  # the model would never see the results, so don't run the tools
+            cut_off = response.finish_reason is FinishReason.LENGTH
+            for call in calls:
+                await self._handle_call(call, cut_off=cut_off)
+        raise TaskStoppedError(
+            FailureReason.ITERATION_LIMIT, f"stopped after {limit} calls to the model"
+        )
+
+    async def _call_model(
+        self, iteration: int, system: SystemMessage, tools: Sequence[ToolDefinition]
+    ) -> ModelResponse:
+        request = ModelRequest(
+            model=self.task.model.model,
+            messages=(system, *self._conversation.messages),
+            tools=tuple(tools),
+        )
+        response: ModelResponse | None = None
+        async with aclosing(self._models.stream(self.task.model.provider, request)) as items:
+            async for item in items:
+                if isinstance(item, ModelTextDelta):
+                    self.emit(TextDelta, text=item.text)
+                else:
+                    response = item.response
+        assert response is not None, "the router guarantees a response"  # noqa: S101
+        finished = response.finish_reason in (FinishReason.STOP, FinishReason.TOOL_CALLS)
+        finished = finished or response.finish_reason is FinishReason.UNKNOWN
+        if finished and not response.tool_calls and not response.text.strip():
+            raise ProviderError(
+                ProviderErrorKind.INVALID_RESPONSE, "the model gave an empty response"
+            )
+        self.emit(ModelCallCompleted, iteration=iteration, usage=response.usage)
+        return response
+
+    async def _handle_call(self, call: ToolCall, *, cut_off: bool) -> None:
+        self.emit(ToolCallRequested, call=call)
+        start = monotonic()
+
+        def failed(status: ExecutionStatus, error: str) -> ExecutionResult:
+            return ExecutionResult(
+                call_id=call.id,
+                tool_name=call.name,
+                status=status,
+                error=error,
+                duration_seconds=monotonic() - start,
+            )
+
+        if cut_off:
+            # Its arguments may be incomplete, yet still look valid.
+            result = failed(
+                ExecutionStatus.ERROR,
+                "not run, because your response was too long and was cut off. "
+                "Try again in smaller steps",
+            )
+        else:
+            try:
+                result = await self._tools.execute(call, _CallContext(self, call))
+                if result.call_id != call.id:
+                    raise RuntimeError("the tool executor returned a different call's result")
+            except asyncio.CancelledError:
+                result = failed(ExecutionStatus.CANCELLED, "the task was stopped")
+                self._record(result)
+                raise
+            except Exception:
+                self._record(failed(ExecutionStatus.ERROR, "internal error"))
+                raise
+        self._record(result)
+        _stop_if_cancelled()
+
+    def _record(self, result: ExecutionResult) -> None:
+        self._conversation.add_result(result)
+        self.emit(ToolExecutionFinished, result=result)
+
+    # Permission.
+
+    async def request_permission(
+        self, call: ToolCall, permissions: frozenset[Permission]
+    ) -> PermissionDecision:
+        request_id = new_id()
+        answer: asyncio.Future[PermissionDecision] = asyncio.get_running_loop().create_future()
+        self._permission_requests[request_id] = answer
+        self._set_status(TaskStatus.WAITING_FOR_PERMISSION)
+        self.emit(
+            PermissionRequested,
+            permission_request_id=request_id,
+            call=call,
+            permissions=permissions,
+        )
+        try:
+            decision = await answer
+        finally:
+            del self._permission_requests[request_id]
+        self._set_status(TaskStatus.RUNNING)
+        self.emit(PermissionResolved, permission_request_id=request_id, decision=decision)
+        return decision
+
+    def resolve_permission(self, request_id: str, decision: PermissionDecision) -> bool:
+        """Answer a request, returning whether it was waiting for an answer."""
+        answer = self._permission_requests.get(request_id)
+        if answer is None or answer.done():
+            return False
+        answer.set_result(decision)
+        return True
+
+
+class _CallContext:
+    """Implements `ToolCallContext`."""
+
+    def __init__(self, run: TaskRun, call: ToolCall) -> None:
+        self._run = run
+        self._call = call
+
+    @property
+    def task(self) -> AgentTask:
+        return self._run.task
+
+    def started(self) -> None:
+        self._run.emit(ToolExecutionStarted, call_id=self._call.id)
+
+    def progress(self, output: str) -> None:
+        self._run.emit(ToolExecutionProgress, call_id=self._call.id, output=output)
+
+    async def request_permission(self, permissions: frozenset[Permission]) -> PermissionDecision:
+        return await self._run.request_permission(self._call, permissions)
+
+
+def _stop_if_cancelled() -> None:
+    """Stop if a badly written tool ignored a request to."""
+    task = asyncio.current_task()
+    if task and task.cancelling():
+        raise asyncio.CancelledError

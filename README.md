@@ -6,8 +6,8 @@ Derrick will let open-weight models carry out complex tasks using tools, from a 
 a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
 (OpenRouter, Groq) without changing the agent.
 
-> **Status: early development.** Derrick can call models (Milestone 2). There is no working
-> agent yet. See the [roadmap](ROADMAP.md).
+> **Status: early development.** Derrick can work through tasks in several steps
+> (Milestone 3), but has no real tools or interface yet. See the [roadmap](ROADMAP.md).
 
 ## Development
 

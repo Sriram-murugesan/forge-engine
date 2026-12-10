@@ -1,7 +1,7 @@
 # Architecture
 
-`contracts`, `config` and `providers` exist today. Everything else here is the design that
-later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
+`contracts`, `config`, `providers`, `instructions`, `context`, `events` and `runtime` exist
+today. Everything else here is the design that later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
 
 ## Overview
 
@@ -51,6 +51,7 @@ Each is a package in `derrick_engine`.
    (`derrick_engine.tools.registry`).
 3. No cycles between modules.
 4. Only `providers` imports model libraries such as `openai`.
+5. Only `instructions` creates a `SystemMessage`, so untrusted text can't end up in one.
 
 `tests/unit/test_architecture.py` enforces these. Also, the engine never prints: in the
 native host, stdout carries the protocol. Ruff enforces that.
@@ -81,6 +82,36 @@ pending ─► running ◄─► waiting_for_permission
 ```
 
 Any unfinished task can also fail or be cancelled.
+
+### Running out of road
+
+| What happens | Result |
+|---|---|
+| The model's output is empty or unusable | Tried again, up to twice in a row |
+| A tool fails or is denied | The model is told, and carries on |
+| Tool calls were cut off by the output limit | Not run. The model is told to take smaller steps |
+| The last allowed model call asks for tools | Not run, because the model would never see the results |
+| Answer too long, blocked by the provider, or a limit reached | The task fails |
+| Cancelled | The current model or tool call is stopped |
+| A bug in a tool or Derrick | The task fails. Details go to the log, not to the interface |
+
+Every task ends with exactly one `TaskCompleted`, `TaskFailed` or `TaskCancelled`.
+
+### Sessions
+
+Tasks in a session share a conversation, and run one at a time. Conversations are kept in memory
+until Milestone 5. Until Milestone 6 manages context size, a very long one will eventually fail.
+
+## Instructions
+
+The system message combines these, with earlier ones taking priority:
+
+1. Derrick's own, in `instructions/core.md`.
+2. The user's, in `~/.config/derrick/instructions.md`.
+3. The workspace's, in `DERRICK.md`, if the user has approved that workspace.
+
+Agent-specific and task-specific instructions will be added when there is more than one kind of
+agent.
 
 ## Calling models
 
@@ -116,9 +147,10 @@ In `derrick_engine.contracts`. Unknown fields are rejected, and objects are immu
 | `AgentTask` | A unit of work | Illegal state changes raise an error |
 | `AgentEvent` | Progress report | Ordered by `sequence`, not by time |
 | `AgentCommand` | Request from an interface | Cannot claim an origin |
+| `ToolExecutor` | Runs tools for the runtime | Implemented in Milestone 4 |
 | `ExecutionResult` | A tool's outcome | Output is always marked untrusted |
 
-Tool handlers and their interface are defined in Milestone 4, with the code that runs them.
+The interface for individual tools is defined in Milestone 4, with the code that runs them.
 
 ### Versioning
 
@@ -146,7 +178,7 @@ their JSON Schema.
 
 | Threat | Defense |
 |---|---|
-| **Prompt injection:** content tells the model to do harm | Untrusted content never enters the system message. This does not stop injection, so permissions and the sandbox must hold even if the model is fully compromised |
+| **Prompt injection:** content tells the model to do harm | Untrusted content never enters the system message. This does not stop injection, so permissions and the sandbox must hold even if the model is fully compromised. In a live test, `gpt-oss-20b` obeyed an instruction in a file and tried to delete another one |
 | **Dangerous commands** | Permission check, then sandbox. No sandbox, no terminal tools |
 | **Web page reaches the terminal** through the extension | The host limits browser tasks to browser-safe tools, whatever the client asks for |
 | **Escaping the workspace** by `..` or symlinks | Resolve real paths and check them when opening the file |
@@ -174,8 +206,8 @@ that it really works, not just that it is installed.
   as such; budgeting and compression come in Milestone 6.
 - **SQLite writes.** Two processes may write at once. Use WAL mode, a busy timeout and short
   transactions.
-- **Event volume.** Streaming can outrun a slow interface. Use bounded queues. Text deltas
-  may be merged, but other events are never dropped.
+- **Event volume.** Streaming can outrun a slow interface. Waiting text is merged into one
+  event, and nothing is dropped.
 
 ### Circular dependencies
 

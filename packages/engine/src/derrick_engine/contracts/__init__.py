@@ -8,6 +8,7 @@ from derrick_engine.contracts._base import (
     Contract,
     JsonObject,
     NonEmptyStr,
+    new_id,
 )
 from derrick_engine.contracts.commands import (
     AGENT_COMMAND_ADAPTER,
@@ -22,6 +23,7 @@ from derrick_engine.contracts.events import (
     AgentEvent,
     FailureReason,
     ModelCallCompleted,
+    ModelCallFailed,
     PermissionRequested,
     PermissionResolved,
     TaskCancelled,
@@ -37,6 +39,8 @@ from derrick_engine.contracts.events import (
 from derrick_engine.contracts.execution import (
     ExecutionResult,
     ExecutionStatus,
+    ToolCallContext,
+    ToolExecutor,
 )
 from derrick_engine.contracts.model import (
     AssistantMessage,
@@ -89,6 +93,7 @@ __all__ = [
     "JsonObject",
     "Message",
     "ModelCallCompleted",
+    "ModelCallFailed",
     "ModelCapabilities",
     "ModelProvider",
     "ModelRef",
@@ -117,11 +122,14 @@ __all__ = [
     "TextDelta",
     "TokenUsage",
     "ToolCall",
+    "ToolCallContext",
     "ToolCallRequested",
     "ToolDefinition",
     "ToolExecutionFinished",
     "ToolExecutionProgress",
     "ToolExecutionStarted",
+    "ToolExecutor",
     "ToolMessage",
     "UserMessage",
+    "new_id",
 ]
