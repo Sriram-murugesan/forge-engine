@@ -28,7 +28,7 @@ against a local fake server. Live tests are optional.
 - Using an unsupported feature fails with a clear error before the request is sent.
 - API keys never appear in logs or errors.
 
-## 3. Agent runtime
+## 3. Agent runtime (built)
 
 **Scope:** agent loop, task lifecycle, events, cancellation, iteration limits, instruction
 loading and basic context. Tools are fakes.
@@ -55,6 +55,7 @@ workspace and sandbox.
 - Path and symlink escapes fail.
 - Sandboxed commands cannot reach the network, home directory or API keys.
 - Without a sandbox, terminal tools are unavailable.
+- Repeating a denied call doesn't ask the user again. Real models do this.
 - Timeouts stop the whole process tree.
 
 ## 5. CLI

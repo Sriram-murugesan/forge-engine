@@ -79,6 +79,21 @@ harder to diagnose. The cost is some setup for unknown models.
 The OpenAI SDK doesn't check that responses have the right shape. Derrick validates the fields
 it uses, so a strange response is a clear error instead of a crash.
 
+## 021: Publishing an event never waits
+Interfaces can be slow, but shouldn't hold up a task or delay cancelling it. Waiting text is
+merged instead, so queues stay short without dropping anything.
+
+## 022: A failed model call can be retried after showing text
+This adds to 018, which still applies to the router. If a model produces something unusable, the
+runtime sends `ModelCallFailed`, which tells the interface to discard the partial text.
+
+## 023: Tool calls run one at a time
+Models can ask for several at once. Running them in order keeps permission requests and file
+changes predictable. The cost is speed.
+
+## 024: Only the `instructions` module creates system messages
+A test enforces this. It is easier to check than reviewing every use for untrusted text.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

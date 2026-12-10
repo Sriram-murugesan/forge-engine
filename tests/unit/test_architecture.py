@@ -30,6 +30,14 @@ def imported_names(source: str, package: str) -> Iterator[str]:
                 yield base
 
 
+def creates_system_message(source: str) -> bool:
+    """Whether the source calls `SystemMessage(...)`. Matching one in a `case` is fine."""
+    return any(
+        isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "SystemMessage"
+        for node in ast.walk(ast.parse(source))
+    )
+
+
 def find_violations(root: Path) -> list[str]:
     """Check an engine source tree, returning one message per broken rule."""
     violations: list[str] = []
@@ -41,7 +49,10 @@ def find_violations(root: Path) -> list[str]:
             continue
         module = relative.parts[0].removesuffix(".py")
         package = ".".join(("derrick_engine", *relative.parent.parts))
-        for name in imported_names(path.read_text(), package):
+        source = path.read_text()
+        if module not in ("contracts", "instructions") and creates_system_message(source):
+            violations.append(f"{relative}: only instructions may create a SystemMessage")
+        for name in imported_names(source, package):
             parts = name.split(".")
             if parts[0] in MODEL_LIBRARIES and module != "providers":
                 violations.append(f"{relative}: only providers may import {name}")
@@ -82,6 +93,7 @@ def test_engine_follows_dependency_rules() -> None:
             {"runtime/a.py": "from derrick_engine.tools.registry import x"},
             "derrick_engine.tools.registry is internal to tools",
         ),
+        ({"runtime/a.py": "SystemMessage(content=x)"}, "only instructions may create"),
         ({"runtime/a.py": "import openai"}, "only providers may import openai"),
         ({"runtime/a.py": "import derrick_engine"}, "import a specific module"),
         (

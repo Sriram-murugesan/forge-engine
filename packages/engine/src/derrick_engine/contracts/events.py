@@ -16,6 +16,11 @@ class FailureReason(StrEnum):
     ITERATION_LIMIT = "iteration_limit"
     TIMEOUT = "timeout"
     PROVIDER_ERROR = "provider_error"
+    OUTPUT_LIMIT = "output_limit"
+    """The model's answer was cut off because it was too long."""
+    CONTENT_FILTER = "content_filter"
+    INSTRUCTIONS = "instructions"
+    """An instruction file could not be used."""
     INTERNAL_ERROR = "internal_error"
 
 
@@ -24,7 +29,10 @@ class _Event(Contract):
     id: NonEmptyStr = Field(default_factory=new_id)
     task_id: NonEmptyStr
     sequence: int = Field(ge=0)
-    """Starts at 0 and rises by 1 within a task. Order by this, not by timestamp."""
+    """Increases within a task. Order by this, not by timestamp.
+
+    There are gaps where deltas were merged for a slow reader.
+    """
     timestamp: AwareDatetime = Field(default_factory=utc_now)
 
 
@@ -42,6 +50,15 @@ class ModelCallCompleted(_Event):
     type: Literal["model_call_completed"] = "model_call_completed"
     iteration: int = Field(ge=1)
     usage: TokenUsage | None = None
+
+
+class ModelCallFailed(_Event):
+    """Any text since the last model call is incomplete, and should be discarded."""
+
+    type: Literal["model_call_failed"] = "model_call_failed"
+    iteration: int = Field(ge=1)
+    message: NonEmptyStr
+    will_retry: bool
 
 
 class ToolCallRequested(_Event):
@@ -78,7 +95,7 @@ class ToolExecutionProgress(_Event):
 
 
 class ToolExecutionFinished(_Event):
-    """Sent for every tool call, including denied ones that never started."""
+    """Sent once for every `ToolCallRequested`, even if the tool never started."""
 
     type: Literal["tool_execution_finished"] = "tool_execution_finished"
     result: ExecutionResult
@@ -103,6 +120,7 @@ type AgentEvent = Annotated[
     TaskStarted
     | TextDelta
     | ModelCallCompleted
+    | ModelCallFailed
     | ToolCallRequested
     | PermissionRequested
     | PermissionResolved
