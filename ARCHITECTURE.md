@@ -1,7 +1,7 @@
 # Architecture
 
-`contracts`, `config`, `providers`, `instructions`, `context`, `events` and `runtime` exist
-today. Everything else here is the design that later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
+Every module here exists except `sessions` and `memory`. The interfaces don't exist yet.
+Those parts are the design that later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
 
 ## Overview
 
@@ -40,8 +40,10 @@ Each is a package in `derrick_engine`.
 | `sessions` | Saved conversation history | Long-lived facts |
 | `memory` | Long-lived facts and their retrieval | Conversation history |
 | `tools` | Registry: which tools exist | Running them |
-| `permissions` | Deciding allow, deny or ask | Enforcing the decision |
-| `execution` | The only path that runs tools; enforces permissions, timeouts and sandbox | Deciding policy |
+| `permissions` | Deciding whether a call is allowed, asking if needed | Enforcing the decision |
+| `execution` | The only path that runs tools; enforces permissions and timeouts | Deciding policy |
+| `sandbox` | Confining files and commands to the workspace | Deciding what may run |
+| `storage` | The database and audit log | What the data means |
 | `events` | Delivering events to interfaces | Event types, which are contracts |
 
 ### Dependency rules
@@ -52,6 +54,7 @@ Each is a package in `derrick_engine`.
 3. No cycles between modules.
 4. Only `providers` imports model libraries such as `openai`.
 5. Only `instructions` creates a `SystemMessage`, so untrusted text can't end up in one.
+6. Only `execution` creates a `ToolContext`, so nothing else can run a tool.
 
 `tests/unit/test_architecture.py` enforces these. Also, the engine never prints: in the
 native host, stdout carries the protocol. Ruff enforces that.
@@ -113,6 +116,32 @@ The system message combines these, with earlier ones taking priority:
 Agent-specific and task-specific instructions will be added when there is more than one kind of
 agent.
 
+## Tools
+
+| Tool | Permission | By default |
+|---|---|---|
+| `list_files`, `read_file` | `filesystem.read` | Allowed, in the workspace |
+| `write_file` | `filesystem.write` | Asks |
+| `run_command` | `process.execute` | Asks. Only exists if the sandbox works |
+
+For each call, `execution` checks the arguments, gets a decision from `permissions`, records it in
+the audit log, and only then runs the tool. If it can't be recorded, it doesn't run.
+
+### How permission is decided
+
+1. Browser tasks can never use files or commands, and tasks without a workspace have none to use.
+   Config can't change this.
+2. The user's config says allow, ask or deny. If a tool needs several permissions, the strictest
+   rule wins.
+3. "Allow for session" covers the same tool with the same permissions, with any arguments.
+4. A refused call isn't asked about again during the task. After three refusals, nor is anything
+   else from that tool.
+
+### Audit log
+
+`~/.local/share/derrick/derrick.db` records each call's arguments, decision and result, but not its
+output. Arguments can include file contents, so only the user can read the file.
+
 ## Calling models
 
 `create_router(config, api_keys)` builds a `ModelRouter`, the only way the engine calls models.
@@ -147,10 +176,10 @@ In `derrick_engine.contracts`. Unknown fields are rejected, and objects are immu
 | `AgentTask` | A unit of work | Illegal state changes raise an error |
 | `AgentEvent` | Progress report | Ordered by `sequence`, not by time |
 | `AgentCommand` | Request from an interface | Cannot claim an origin |
-| `ToolExecutor` | Runs tools for the runtime | Implemented in Milestone 4 |
+| `ToolExecutor` | Runs tools for the runtime | Implemented by `ExecutionManager` |
 | `ExecutionResult` | A tool's outcome | Output is always marked untrusted |
 
-The interface for individual tools is defined in Milestone 4, with the code that runs them.
+The interface for individual tools is `derrick_engine.tools.Tool`.
 
 ### Versioning
 
@@ -181,17 +210,39 @@ their JSON Schema.
 | **Prompt injection:** content tells the model to do harm | Untrusted content never enters the system message. This does not stop injection, so permissions and the sandbox must hold even if the model is fully compromised. In a live test, `gpt-oss-20b` obeyed an instruction in a file and tried to delete another one |
 | **Dangerous commands** | Permission check, then sandbox. No sandbox, no terminal tools |
 | **Web page reaches the terminal** through the extension | The host limits browser tasks to browser-safe tools, whatever the client asks for |
-| **Escaping the workspace** by `..` or symlinks | Resolve real paths and check them when opening the file |
-| **Stealing secrets** | The sandbox sees no home directory or API keys. Secrets are kept out of logs, errors and events. Keys are only sent over HTTPS or to this machine |
+| **Escaping the workspace** by `..` or symlinks | Resolve and check the real path, then open it without following links |
+| **Stealing secrets** | The sandbox sees no API keys, and nothing in the home directory but development tools. Files that usually hold secrets can't be read, and well-known kinds of key are removed from what tools return. Secrets are kept out of logs, errors and events. Keys are only sent over HTTPS or to this machine |
 | **Malicious repository** changes a provider's URL to collect keys | Config and `.env` are never read from the workspace |
 | **Sending data out** | No network in the sandbox by default. Network tools need permission |
 | **Other extensions** contacting the host | The native host manifest allows only Derrick's extension ID |
-| **Runaway tasks** | Iteration limits, timeouts and cancellation |
+| **Runaway tasks** | Iteration limits, timeouts and cancellation. Commands have limited memory, CPU, processes and disk |
 | **Approval fatigue** | Requests show the exact action. "Allow for session" covers only that tool and permission |
 
 ### Sandbox
 
-Bubblewrap on Linux, sharing only the workspace and the system paths needed to run programs.
+Bubblewrap on Linux, sharing only the workspace and the system paths needed to run programs. A
+command has no network, environment variables or sight of other processes, and everything it starts is
+killed when it ends. From the home directory it sees only programs: well-known development tools, and
+directories listed in `sandbox.programs`.
+
+**Secrets.** Files that usually hold secrets, such as `.env` and private keys, look empty to commands
+and can't be read or replaced by the file tools. `sandbox/secrets.py` lists them.
+
+**Limits.** A command may use a quarter of the machine's memory (at most 4 GB), half its CPU, 512
+processes and 512 MB of temporary files. It can't write a file over 1 GB, and is stopped if it
+leaves less than 1 GB of disk space. `systemd-run` applies the memory and process limits to the
+whole command. Without systemd, the memory limit is for each process instead.
+
+Every `.git` and the workspace's `DERRICK.md` are read-only. Otherwise a command could add a Git hook, which
+would run outside the sandbox the next time the user ran `git`, or give Derrick new instructions.
+
+What it does **not** do:
+
+- Recognize every secret. One in an ordinary file, in no well-known format, looks like other text.
+  Neither does it hide `.git`, so a secret that was once committed can be found there.
+- Protect other files that run later, such as build scripts. Review changes before running them.
+- Stop a command creating a `.git` where there wasn't any.
+
 If it isn't available, tools that run code stay disabled. macOS and Windows
 therefore have no terminal tools until a sandbox is added for them.
 

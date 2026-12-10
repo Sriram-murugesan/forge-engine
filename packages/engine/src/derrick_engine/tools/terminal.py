@@ -1,0 +1,41 @@
+"""Running commands."""
+
+from pydantic import Field
+
+from derrick_engine.contracts import Permission
+from derrick_engine.sandbox import Sandbox, WorkspaceError
+from derrick_engine.tools.base import Arguments, Tool, ToolContext, ToolError, ToolOutput
+
+
+class RunCommandArguments(Arguments):
+    command: str = Field(min_length=1, description="For /bin/sh.")
+
+
+class RunCommand(Tool[RunCommandArguments]):
+    """Can only be created with a sandbox, so commands can't run without one."""
+
+    name = "run_command"
+    description = (
+        "Run a shell command in the workspace. It is isolated: there is no network, only the "
+        "workspace can be changed, and .git is read-only. Files that hold secrets, such as .env, "
+        "look empty. Memory is limited, and it has two minutes to finish."
+    )
+    permissions = frozenset({Permission.PROCESS_EXECUTE})
+    timeout_seconds = 120
+    arguments_type = RunCommandArguments
+
+    def __init__(self, sandbox: Sandbox) -> None:
+        self._sandbox = sandbox
+
+    async def run(self, arguments: RunCommandArguments, context: ToolContext) -> ToolOutput:
+        workspace = context.require_workspace()
+        try:
+            result = await self._sandbox.run(
+                arguments.command, workspace, on_output=context.report_progress
+            )
+        except WorkspaceError as exc:
+            raise ToolError(str(exc)) from None
+        error = f"exit code {result.exit_code}" if result.exit_code else None
+        if result.problem:
+            error = result.problem
+        return ToolOutput(result.output, truncated=result.truncated, error=error)

@@ -6,8 +6,8 @@ Derrick will let open-weight models carry out complex tasks using tools, from a 
 a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
 (OpenRouter, Groq) without changing the agent.
 
-> **Status: early development.** Derrick can work through tasks in several steps
-> (Milestone 3), but has no real tools or interface yet. See the [roadmap](ROADMAP.md).
+> **Status: early development.** Derrick can read and write files and run commands in a
+> sandbox (Milestone 4), but has no interface yet. See the [roadmap](ROADMAP.md).
 
 ## Development
 
@@ -19,6 +19,12 @@ uv run pytest
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for all the checks.
+
+To try it by hand, with a Groq API key and, on Linux, bubblewrap:
+
+```bash
+uv run python examples/try_derrick.py
+```
 
 ## Configuration
 

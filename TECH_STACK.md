@@ -11,6 +11,8 @@ Dependencies are added when first used, so that each one is there for a reason.
 | OpenAI Python SDK | OpenRouter, Groq and other OpenAI-style APIs. Its own retries are turned off | Required by the specification |
 | httpx | Ollama's native API | Async, with streaming |
 | PyYAML, python-dotenv | Config files and API keys | |
+| SQLAlchemy, aiosqlite, SQLite | The audit log, and later sessions and memory | Required by the specification |
+| bubblewrap (system package) | Linux sandbox | Small, and needs no service or administrator rights |
 | uv | Packages and workspace | One lockfile for all Python packages |
 | Hatchling | Build backend | Standard, and used only when building |
 | Pytest | Tests | |
@@ -26,8 +28,6 @@ The OpenAI SDK brings its own HTTP library, `httpx2`, so two similar ones are in
 
 | Technology | Purpose | Milestone |
 |---|---|---|
-| bubblewrap (system package) | Linux sandbox | 4 |
-| SQLAlchemy, aiosqlite, SQLite | Audit log, sessions and memory | 4 |
 | Typer, Rich | CLI | 5 |
 | TypeScript, React, Vite, WXT | Browser extension | 7 |
 | Chrome Manifest V3, Native Messaging | Extension and its link to the engine | 7 |

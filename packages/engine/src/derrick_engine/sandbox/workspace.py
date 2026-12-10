@@ -1,0 +1,159 @@
+"""File access that cannot leave a directory."""
+
+import os
+import stat
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+from uuid import uuid4
+
+from derrick_engine.config import config_dir
+from derrick_engine.instructions import WORKSPACE_FILE
+from derrick_engine.sandbox.secrets import is_secret_file, is_secret_path
+from derrick_engine.storage import data_dir
+
+# Changing these could run code outside the sandbox, or give Derrick new instructions.
+PROTECTED_NAMES = frozenset({".git"})
+PROTECTED_PATHS = frozenset({Path(WORKSPACE_FILE)})
+
+_SYSTEM_DIRECTORIES = ("/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sys", "/usr")
+
+
+class WorkspaceError(Exception):
+    """A path cannot be used. The message is safe to show."""
+
+
+class Workspace:
+    """A directory that tools may work in.
+
+    Paths are resolved, checked, then opened one component at a time without following
+    links. A link swapped in after the check is therefore an error, not an escape.
+
+    The methods block, so call them from a thread.
+    """
+
+    def __init__(self, directory: Path) -> None:
+        try:
+            self.root = directory.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise WorkspaceError(f"{directory} does not exist") from None
+        if not self.root.is_dir():
+            raise WorkspaceError(f"{directory} is not a directory")
+        # These would expose API keys, the audit log, or everything the user has.
+        private = [config_dir().resolve(), data_dir().resolve()]
+        contains = any(p.is_relative_to(self.root) for p in (*private, Path.home().resolve()))
+        if contains or any(self.root.is_relative_to(p) for p in private):
+            raise WorkspaceError(f"{directory} is too broad or private to be a workspace")
+        if any(self.root.is_relative_to(system) for system in _SYSTEM_DIRECTORIES):
+            raise WorkspaceError(f"{directory} is a system directory")
+
+    def read(self, path: str, max_bytes: int) -> bytes:
+        """Read a file that is no larger than `max_bytes`."""
+        relative = self._locate(path)
+        _check_not_secret(path, relative)
+        with self._errors(path), self._parent(relative) as (parent, name):
+            # O_NONBLOCK, because opening a pipe would otherwise wait forever.
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as file:
+                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                    raise WorkspaceError(f"{path} is not a file")
+                data = file.read(max_bytes + 1)
+        if len(data) > max_bytes:
+            raise WorkspaceError(f"{path} is larger than {max_bytes:,} bytes")
+        return data
+
+    def write(self, path: str, data: bytes) -> None:
+        """Create or replace a file, and any directories it needs.
+
+        The file is replaced in one step, so it is never left half-written.
+        """
+        relative = self._locate(path)
+        _check_not_secret(path, relative)
+        protected = PROTECTED_NAMES.intersection(part.casefold() for part in relative.parts)
+        if protected or relative in PROTECTED_PATHS:
+            raise WorkspaceError(f"{path} is protected from changes")
+        with self._errors(path), self._parent(relative, create=True) as (parent, name):
+            mode = 0o666  # less the user's umask
+            existing = None
+            with suppress(FileNotFoundError):
+                existing = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if existing is not None and not stat.S_ISREG(existing.st_mode):
+                raise WorkspaceError(f"{path} is not a file")
+
+            temporary = f".derrick-{uuid4().hex}.tmp"
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+            try:
+                with os.fdopen(os.open(temporary, flags, mode, dir_fd=parent), "wb") as file:
+                    if existing is not None:
+                        os.fchmod(file.fileno(), stat.S_IMODE(existing.st_mode))
+                    file.write(data)
+                os.rename(temporary, name, src_dir_fd=parent, dst_dir_fd=parent)
+            except BaseException:
+                with suppress(FileNotFoundError):
+                    os.unlink(temporary, dir_fd=parent)
+                raise
+
+    def list(self, path: str) -> list[str]:
+        """Name a directory's entries. Directories end in "/" and links in "@"."""
+        relative = self._locate(path)
+        with (
+            self._errors(path),
+            self._directory(relative.parts) as directory,
+            os.scandir(directory) as entries,
+        ):
+            return sorted(_label(entry) for entry in entries)
+
+    def _locate(self, path: str) -> Path:
+        """Find the real path, relative to the workspace."""
+        try:
+            real = (self.root / path).resolve()
+        except (OSError, RuntimeError, ValueError):  # a loop of links, or a bad name
+            raise WorkspaceError(f"{path!r} is not a usable path") from None
+        if not real.is_relative_to(self.root):
+            raise WorkspaceError(f"{path} is outside the workspace")
+        return real.relative_to(self.root)
+
+    @contextmanager
+    def _parent(self, relative: Path, *, create: bool = False) -> Iterator[tuple[int, str]]:
+        """Open the directory containing a file."""
+        if not relative.name:
+            raise WorkspaceError("the workspace itself is not a file")
+        with self._directory(relative.parts[:-1], create=create) as directory:
+            yield directory, relative.name
+
+    @contextmanager
+    def _directory(self, parts: tuple[str, ...], *, create: bool = False) -> Iterator[int]:
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        current = os.open(self.root, flags)
+        try:
+            for part in parts:
+                if create:
+                    with suppress(FileExistsError):
+                        os.mkdir(part, dir_fd=current)
+                deeper = os.open(part, flags, dir_fd=current)
+                os.close(current)
+                current = deeper
+            yield current
+        finally:
+            os.close(current)
+
+    @contextmanager
+    def _errors(self, path: str) -> Iterator[None]:
+        try:
+            yield
+        except OSError as exc:
+            raise WorkspaceError(f"{path}: {exc.strerror or type(exc).__name__}") from None
+
+
+def _check_not_secret(path: str, relative: Path) -> None:
+    # Also checks the name as given, because it may be a link to an ordinary name.
+    if is_secret_path(relative) or is_secret_file(Path(path).name):
+        raise WorkspaceError(f"{path} may hold secrets, so only the user can open it")
+
+
+def _label(entry: "os.DirEntry[str]") -> str:
+    # Names can be any bytes, but must be valid text to send to a model.
+    name = entry.name.encode(errors="surrogateescape").decode(errors="replace")
+    if entry.is_symlink():
+        return f"{name}@"
+    return f"{name}/" if entry.is_dir(follow_symlinks=False) else name

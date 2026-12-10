@@ -10,11 +10,13 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.12"
 dependencies = [
+    "aiosqlite>=0.20,<1",
     "httpx>=0.29,<1",
     "openai>=3.66,<4",
     "pydantic>=2.9,<3",
     "python-dotenv>=1.2,<2",
     "pyyaml>=6.0,<7",
+    "sqlalchemy[asyncio]>=2.0,<3",
 ]
 
 [tool.hatch.build.targets.wheel]

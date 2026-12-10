@@ -8,6 +8,9 @@ Install [uv](https://docs.astral.sh/uv/), then:
 uv sync
 ```
 
+On Linux, also install [bubblewrap](https://github.com/containers/bubblewrap). Without it, the
+sandbox tests are skipped.
+
 ## Checks
 
 CI runs these, and all must pass:
