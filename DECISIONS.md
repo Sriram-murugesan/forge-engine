@@ -140,6 +140,26 @@ can draw, but not read keys.
 And ignores anything typed before it appeared. Otherwise, pressing Enter at the wrong moment could
 approve something the user hadn't read.
 
+## 036: Edits replace exact text
+`edit_file` takes the old text and the new, not line numbers or a patch, which models get wrong. The old
+text must appear exactly once, so an edit can't land in the wrong place.
+
+## 037: Searching uses Git, in a read-only sandbox
+`git grep` is on nearly every developer's machine, and knows which files to ignore. Python's own regular
+expressions can hang the whole program on a bad pattern, but a separate program can be stopped.
+
+## 038: The conversation is shortened only in what is sent
+Saved history stays complete, so a better way of shortening it can be used later, and nothing is lost if
+a summary is poor.
+
+## 039: Memories need the user's approval, every time
+They become instructions in every later conversation. Otherwise a hostile file could have the model
+remember something, and control it from then on.
+
+## 040: `derrick run` never asks
+It is for scripts, where nobody may be there. Anything that needs permission is refused unless the
+command line allowed it.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

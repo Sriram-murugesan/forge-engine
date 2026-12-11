@@ -54,7 +54,7 @@ class TaskOrigin(StrEnum):
 
 
 class TaskLimits(Contract):
-    max_iterations: int = Field(default=25, ge=1, le=1000)
+    max_iterations: int = Field(default=50, ge=1, le=1000)
     """Model calls allowed before the task fails."""
     timeout_seconds: float | None = Field(default=None, gt=0)
 

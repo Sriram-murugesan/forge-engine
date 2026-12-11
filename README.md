@@ -6,8 +6,8 @@ Derrick will let open-weight models carry out complex tasks using tools, from a 
 a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
 (OpenRouter, Groq) without changing the agent.
 
-> **Status: early development.** You can chat with Derrick in a terminal (Milestone 5). It
-> can't handle large projects or long conversations well yet. See the [roadmap](ROADMAP.md).
+> **Status: early development.** Derrick can work on code in a terminal (Milestone 6).
+> The browser extension doesn't exist yet. See the [roadmap](ROADMAP.md).
 
 ## Getting started
 
@@ -26,6 +26,7 @@ Then, in a project's folder, run `derrick`.
 | `derrick` or `derrick chat` | Start a conversation |
 | `derrick --continue` | Continue this project's latest conversation |
 | `derrick --resume ID` | Continue any conversation |
+| `derrick run "fix the tests" --yes` | Do one task without asking, for scripts |
 | `derrick sessions list` | See saved conversations |
 | `derrick models list` | See the models you can use |
 | `derrick models use PROVIDER/MODEL` | Choose a model |
@@ -35,6 +36,10 @@ Then, in a project's folder, run `derrick`.
 
 Derrick asks before it changes files or runs commands. Press Ctrl+C to stop it,
 or type `/` to see what else you can do, such as changing the model.
+
+Without `--yes`, `derrick run` can only read. In a chat, `/remember we use tabs` makes Derrick remember
+something about a project, and `/memory` shows what it remembers. For how well different models do, see
+[benchmarks](benchmarks/README.md).
 
 ## Development
 

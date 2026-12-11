@@ -2,8 +2,10 @@ from pathlib import Path
 
 import pytest
 from derrick_engine.contracts import Permission
-from derrick_engine.sandbox import Workspace
+from derrick_engine.sandbox import REMOVED, Workspace
 from derrick_engine.tools import (
+    EditFile,
+    FindFiles,
     ListFiles,
     ReadFile,
     Tool,
@@ -111,3 +113,96 @@ class TestOthers:
     async def test_need_a_workspace(self) -> None:
         with pytest.raises(ToolError, match="no workspace"):
             await run(ListFiles(), ToolContext(None, lambda text: None))
+
+
+class TestEditFile:
+    async def test_edit(self, tmp_path: Path, context: ToolContext) -> None:
+        (tmp_path / "a").write_text("one\ntwo\nthree\n")
+        await run(EditFile(), context, path="a", old_text="two\n", new_text="2\n2b\n")
+        assert (tmp_path / "a").read_text() == "one\n2\n2b\nthree\n"
+
+    @pytest.mark.parametrize(
+        ("old", "new", "error"),
+        [
+            ("nope", "x", "isn't in the file"),
+            ("x", "y", "appears 2 times"),
+            ("x = 1", "x = 1", "are the same"),
+        ],
+    )
+    async def test_mistakes_change_nothing(
+        self, tmp_path: Path, context: ToolContext, old: str, new: str, error: str
+    ) -> None:
+        (tmp_path / "a").write_text("x = 1\nx = 2\n")
+        with pytest.raises(ToolError, match=error):
+            await run(EditFile(), context, path="a", old_text=old, new_text=new)
+        assert (tmp_path / "a").read_text() == "x = 1\nx = 2\n"
+
+    async def test_everywhere(self, tmp_path: Path, context: ToolContext) -> None:
+        (tmp_path / "a").write_text("x x")
+        await run(EditFile(), context, path="a", old_text="x", new_text="y", replace_all=True)
+        assert (tmp_path / "a").read_text() == "y y"
+
+    async def test_windows_line_endings_are_kept(
+        self, tmp_path: Path, context: ToolContext
+    ) -> None:
+        (tmp_path / "a").write_bytes(b"one\r\ntwo\r\n")
+        await run(EditFile(), context, path="a", old_text="one\ntwo", new_text="1\n2")
+        assert (tmp_path / "a").read_bytes() == b"1\r\n2\r\n"
+
+    async def test_other_encodings_are_left_alone(
+        self, tmp_path: Path, context: ToolContext
+    ) -> None:
+        (tmp_path / "a").write_bytes(b"caf\xe9 x")
+        with pytest.raises(ToolError, match="UTF-8"):
+            await run(EditFile(), context, path="a", old_text="x", new_text="y")
+        assert (tmp_path / "a").read_bytes() == b"caf\xe9 x"
+
+    @pytest.mark.parametrize("path", [".env", ".git/config", "DERRICK.md", "../a"])
+    async def test_protected_files(self, tmp_path: Path, context: ToolContext, path: str) -> None:
+        target = tmp_path / path
+        target.parent.mkdir(exist_ok=True)
+        target.write_text("x")
+        with pytest.raises(ToolError):
+            await run(EditFile(), context, path=path, old_text="x", new_text="y")
+        assert target.read_text() == "x"
+
+    async def test_secret_placeholder(self, tmp_path: Path, context: ToolContext) -> None:
+        (tmp_path / "a").write_text("x")
+        with pytest.raises(ToolError, match="real secret"):
+            await run(EditFile(), context, path="a", old_text="x", new_text=REMOVED)
+
+
+class TestFindFiles:
+    @pytest.mark.parametrize(
+        ("pattern", "expected"),
+        [
+            ("*.py", "a.py\nsrc/b.py\nsrc/deep/c.py"),
+            ("src/*.py", "src/b.py\nsrc/deep/c.py"),
+            ("src/**/*.py", "src/b.py\nsrc/deep/c.py"),
+            ("**/c.py", "src/deep/c.py"),
+            ("./A.PY", "a.py"),
+            ("*.rs", "No files match."),
+        ],
+    )
+    async def test_patterns(
+        self, tmp_path: Path, context: ToolContext, pattern: str, expected: str
+    ) -> None:
+        for name in ("a.py", "src/b.py", "src/deep/c.py", "x.txt", "node_modules/d.py"):
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).touch()
+        assert (await run(FindFiles(), context, pattern=pattern)).text == expected
+
+    async def test_links_are_not_followed(self, tmp_path: Path) -> None:
+        workspace = tmp_path / "w"
+        workspace.mkdir()
+        (tmp_path / "secret.py").touch()
+        (workspace / "link").symlink_to(tmp_path)
+        context = ToolContext(Workspace(workspace), lambda text: None)
+        assert (await run(FindFiles(), context, pattern="*.py")).text == "No files match."
+
+    async def test_too_many(self, tmp_path: Path, context: ToolContext) -> None:
+        for i in range(250):
+            (tmp_path / f"{i}.py").touch()
+        output = await run(FindFiles(), context, pattern="*.py")
+        assert output.truncated
+        assert output.text.count(".py") == 200

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from derrick_engine.contracts import InvalidToolArgumentsError, PermissionDecision, ToolCall
-from derrick_engine.sandbox import Workspace, WorkspaceError
+from derrick_engine.sandbox import Workspace, WorkspaceError, replace_text
 from rich.panel import Panel
 from rich.text import Text
 
@@ -17,9 +17,14 @@ MAX_LINES = 30
 
 _NAMES = {
     "list_files": "List",
+    "find_files": "Find",
+    "search_files": "Search",
     "read_file": "Read",
+    "edit_file": "Edit",
     "write_file": "Write",
     "run_command": "Run",
+    "git": "Git",
+    "remember": "Remember",
 }
 _DECISIONS = {
     "y": PermissionDecision.ALLOW_ONCE,
@@ -48,6 +53,8 @@ async def ask_permission(
             ("a", f"Yes, and don't ask about {name} again in this chat"),
             ("n", "No"),
         ]
+        if call.name == "remember":
+            del options[1]  # Derrick always asks
         if len(lines) > limit:
             options.append(("v", f"View all {len(lines)} lines first"))
         answer = await choose("Allow this?", options)
@@ -63,7 +70,8 @@ def summarize(call: ToolCall) -> str:
         values = call.parse_arguments()
     except InvalidToolArgumentsError:
         return name
-    first = next((str(v) for k, v in values.items() if k in ("command", "path") and v), "")
+    keys = ("command", "pattern", "path", "action", "text")
+    first = next((str(values[key]) for key in keys if values.get(key)), "")
     line = first.replace("\n", "↵ ")
     return f"{name}({line[:80]}{'…' if len(line) > 80 else ''})" if line else name
 
@@ -88,6 +96,20 @@ def _describe(call: ToolCall, workspace: Path | None) -> tuple[str, list[Line]]:
             if (old := _read(workspace, path)) is not None:
                 return f"Change {path}", _diff(old, content)
             return f"Write {path}", _plain(content)
+        case "edit_file", {
+            "path": str(path),
+            "old_text": str(old),
+            "new_text": str(new),
+            **rest,
+        } if rest.keys() <= {"replace_all"} and isinstance(rest.get("replace_all", False), bool):
+            if (text := _read(workspace, path)) is not None:
+                try:
+                    changed = replace_text(text, old, new, everywhere=bool(rest.get("replace_all")))
+                except WorkspaceError as exc:
+                    return f"Change {path}", [(f"This won't work: {exc}", "yellow")]
+                return f"Change {path}", _diff(text, changed)
+        case "remember", {"text": str(text), **rest} if not rest:
+            return "Remember this about the project, in every chat", _plain(text)
     # Text is shown as it is, not as JSON, because \n and \" are hard to read.
     fields = [
         f"{name}: {value if isinstance(value, str) else json.dumps(value)}"

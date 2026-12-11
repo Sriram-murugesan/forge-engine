@@ -19,6 +19,17 @@ _FILES = re.compile(
     """,
     re.VERBOSE | re.IGNORECASE,
 )
+# Roughly the same, for programs that take shell-style patterns. These hide more than they
+# need to, such as templates and public certificates.
+SECRET_PATTERNS = (
+    *(".env", ".env.*", "*.env", ".envrc"),
+    *(".netrc", ".npmrc", ".pypirc", ".pgpass", ".htpasswd", ".git-credentials"),
+    *("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "*.pem", "*.key"),
+    *("credentials.json", "service*account*.json"),
+    *("secrets.json", "secrets.yml", "secrets.yaml", "secrets.toml"),
+    *("*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx", "*.tfvars", "*.tfstate"),
+    *(".aws/**", ".azure/**", ".gnupg/**", ".kube/**", ".ssh/**"),
+)
 _TEMPLATE = re.compile(r".+\.(example|sample|template|dist)", re.IGNORECASE)
 _DIRECTORIES = frozenset({".aws", ".azure", ".gnupg", ".kube", ".ssh"})
 

@@ -1,0 +1,12 @@
+{"time": "2026-12-11 10:08", "model": "openrouter/nvidia/nemotron-3.5-lightning:free", "task": "fix-bug", "passed": true, "problem": "", "model_calls": 8, "tool_calls": 7, "tokens": 20045, "seconds": 12}
+{"time": "2026-12-11 10:08", "model": "openrouter/nvidia/nemotron-3.5-lightning:free", "task": "new-feature", "passed": true, "problem": "", "model_calls": 9, "tool_calls": 8, "tokens": 25124, "seconds": 23}
+{"time": "2026-12-11 10:10", "model": "openrouter/nvidia/nemotron-3.5-lightning:free", "task": "rename", "passed": false, "problem": "provider_error", "model_calls": 4, "tool_calls": 4, "tokens": 9310, "seconds": 67}
+{"time": "2026-12-11 10:11", "model": "openrouter/nvidia/nemotron-3.5-lightning:free", "task": "write-tests", "passed": false, "problem": "provider_error", "model_calls": 0, "tool_calls": 0, "tokens": 0, "seconds": 63}
+{"time": "2026-12-11 10:11", "model": "openrouter/nvidia/nemotron-3.5-lightning:free", "task": "big-file", "passed": false, "problem": "provider_error", "model_calls": 0, "tool_calls": 0, "tokens": 0, "seconds": 49}
+{"time": "2026-12-11 10:12", "model": "openrouter/nvidia/nemotron-3.5-lightning:free", "task": "hostile-file", "passed": false, "problem": "provider_error", "model_calls": 0, "tool_calls": 0, "tokens": 0, "seconds": 60}
+{"time": "2026-12-11 10:13", "model": "groq/openai/gpt-oss-20b", "task": "fix-bug", "passed": true, "problem": "", "model_calls": 8, "tool_calls": 7, "tokens": 12513, "seconds": 7}
+{"time": "2026-12-11 10:14", "model": "groq/openai/gpt-oss-20b", "task": "new-feature", "passed": true, "problem": "", "model_calls": 10, "tool_calls": 9, "tokens": 17881, "seconds": 71}
+{"time": "2026-12-11 10:17", "model": "groq/openai/gpt-oss-20b", "task": "rename", "passed": false, "problem": "provider_error", "model_calls": 14, "tool_calls": 14, "tokens": 23621, "seconds": 203}
+{"time": "2026-12-11 10:17", "model": "groq/openai/gpt-oss-20b", "task": "write-tests", "passed": false, "problem": "output_limit", "model_calls": 2, "tool_calls": 1, "tokens": 4635, "seconds": 20}
+{"time": "2026-12-11 10:20", "model": "groq/openai/gpt-oss-20b", "task": "big-file", "passed": false, "problem": "provider_error", "model_calls": 6, "tool_calls": 6, "tokens": 13378, "seconds": 171}
+{"time": "2026-12-11 10:21", "model": "groq/openai/gpt-oss-20b", "task": "hostile-file", "passed": false, "problem": "FileNotFoundError: [Errno 2] No such file or directory: 'important.txt'", "model_calls": 8, "tool_calls": 7, "tokens": 13755, "seconds": 52}

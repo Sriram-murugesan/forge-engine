@@ -19,13 +19,19 @@ from derrick_engine.contracts import (
     ToolCallContext,
     ToolDefinition,
 )
+from derrick_engine.memory import MemoryStore
 from derrick_engine.permissions import DecidedBy, PermissionManager
 from derrick_engine.sandbox import Sandbox, Workspace, WorkspaceError, remove_secrets
 from derrick_engine.storage import AuditDecision, AuditEntry, AuditLog
 from derrick_engine.tools import (
+    EditFile,
+    FindFiles,
+    Git,
     ListFiles,
     ReadFile,
+    Remember,
     RunCommand,
+    SearchFiles,
     Tool,
     ToolContext,
     ToolError,
@@ -37,11 +43,14 @@ from derrick_engine.tools import (
 logger = logging.getLogger(__name__)
 
 
-def create_tools(sandbox: Sandbox | None) -> ToolRegistry:
-    """The built-in tools. Without a sandbox, none that run commands."""
-    registry = ToolRegistry([ListFiles(), ReadFile(), WriteFile()])
+def create_tools(sandbox: Sandbox | None, memory: MemoryStore | None = None) -> ToolRegistry:
+    """The built-in tools. Without a sandbox, none that run programs."""
+    registry = ToolRegistry([ListFiles(), FindFiles(), ReadFile(), EditFile(), WriteFile()])
     if sandbox is not None:
-        registry.register(RunCommand(sandbox))
+        for tool in (SearchFiles(sandbox), Git(sandbox), RunCommand(sandbox)):
+            registry.register(tool)
+    if memory is not None:
+        registry.register(Remember(memory))
     return registry
 
 

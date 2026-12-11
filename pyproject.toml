@@ -46,7 +46,7 @@ select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PTH", "RUF", "S", "SIM", "T20
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["packages/cli/src", "packages/engine/src", "tests"]
+files = ["benchmarks", "packages/cli/src", "packages/engine/src", "tests"]
 mypy_path = ["packages/cli/src", "packages/engine/src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]

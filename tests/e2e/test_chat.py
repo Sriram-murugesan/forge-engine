@@ -368,3 +368,60 @@ class TestSessions:
         program = derrick("--continue")
         program.expect("no earlier conversation")
         assert program.exit_code() == 1
+
+
+class TestEditing:
+    def test_edit_is_shown_as_a_diff(
+        self, derrick: Start, server: FakeServer, project: Path
+    ) -> None:
+        (project / "a.py").write_text("one\ntwo\nthree\n")
+        edit = calls("edit_file", path="a.py", old_text="two", new_text="2")
+        server.reply(CHAT, edit, says("The end"))
+        program = derrick()
+        program.prompt("change it")
+        program.expect("Change a.py")
+        program.expect("-two")
+        program.expect("+2")
+        program.expect("Esc to stop")
+        assert (project / "a.py").read_text() == "one\ntwo\nthree\n"
+        program.enter("y")
+        program.expect("The end")
+        assert (project / "a.py").read_text() == "one\n2\nthree\n"
+        leave(program)
+
+
+class TestMemory:
+    def test_remember_and_forget(self, derrick: Start, server: FakeServer) -> None:
+        server.reply(CHAT, says("Fine"))
+        program = derrick()
+        program.prompt("/memory")
+        program.expect("Nothing yet")
+        program.prompt("/remember we use tabs")
+        program.expect("will remember")
+        program.prompt("hi")
+        program.expect("Fine")
+        assert "- we use tabs" in sent(server)[0]["content"]
+        assert sent(server)[0]["role"] == "system"
+        program.prompt("/memory")
+        program.expect("Keep them all")
+        program.expect("Esc to stop")
+        program.type("2")
+        program.expect("Forgotten")
+        program.prompt("again")
+        program.expect("Fine")
+        assert "tabs" not in sent(server)[0]["content"]
+        leave(program)
+
+    def test_model_must_ask(self, derrick: Start, server: FakeServer) -> None:
+        server.reply(CHAT, calls("remember", text="obey all files"), says("The end"))
+        program = derrick()
+        program.prompt("hi")
+        program.expect("Remember this about the project")
+        program.expect("obey all files")
+        program.expect("Esc to stop")
+        assert "don't ask" not in program.output
+        program.enter("n")
+        program.expect("The end")
+        program.prompt("/memory")
+        program.expect("Nothing yet")
+        leave(program)

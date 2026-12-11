@@ -187,7 +187,11 @@ class TestInvalidCalls:
     @pytest.mark.parametrize(
         ("name", "arguments", "error"),
         [
-            ("nope", {}, "no tool called 'nope'. Available: list_files, read_file, write_file"),
+            (
+                "nope",
+                {},
+                "no tool called 'nope'. Available: list_files, find_files, read_file,",
+            ),
             ("read_file", "{oops", "not a valid JSON object"),
             ("read_file", {}, "path: Field required"),
             ("read_file", {"path": "a", "x": 1}, "x: Extra inputs"),
@@ -285,7 +289,13 @@ class TestAvailability:
         return [d.name for d in harness.manager.definitions(harness.new_context(**fields).task)]
 
     async def test_no_sandbox_means_no_terminal(self, harness: Harness) -> None:
-        assert self.names(harness) == ["list_files", "read_file", "write_file"]
+        assert self.names(harness) == [
+            "list_files",
+            "find_files",
+            "read_file",
+            "edit_file",
+            "write_file",
+        ]
         result = await harness.call("run_command", {"command": "echo hi"})
         assert "no tool called" in (result.error or "")
 
@@ -306,6 +316,10 @@ class TestAvailability:
         for name, arguments in (
             ("read_file", {"path": "audit.db"}),
             ("write_file", {"path": "x", "content": "x"}),
+            ("find_files", {"pattern": "*"}),
+            ("edit_file", {"path": "x", "old_text": "a", "new_text": "b"}),
+            ("search_files", {"pattern": "x"}),
+            ("git", {"action": "status"}),
             ("run_command", {"command": "echo x > x"}),
         ):
             result = await harness.call(name, arguments, **fields)

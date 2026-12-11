@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import os
-from collections.abc import Coroutine
+import sys
+from collections.abc import Callable, Coroutine
 from importlib.metadata import version
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -21,18 +22,24 @@ from derrick_engine.config import (
 )
 from derrick_engine.contracts import ProviderError, TaskOrigin
 from derrick_engine.host import open_engine
+from derrick_engine.instructions import (
+    WORKSPACE_FILE,
+    InstructionError,
+    read_workspace_instructions,
+)
 from derrick_engine.sandbox import Workspace, WorkspaceError
 from derrick_engine.sessions import SessionError, SessionInfo, SessionStore
 from derrick_engine.storage import Database, StorageError, data_dir
+from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from derrick_cli.chat import Chat
 from derrick_cli.doctor import Doctor
-from derrick_cli.logo import WIDTH as LOGO_WIDTH
 from derrick_cli.logo import logo
 from derrick_cli.models import UsageError, default_model, parse_model
+from derrick_cli.run import run_task
 from derrick_cli.setup import set_up
 from derrick_cli.terminal import ORANGE, Terminal
 from derrick_cli.text import clean
@@ -89,7 +96,7 @@ def _log_to_file() -> None:
     logging.basicConfig(handlers=[handler], level=logging.WARNING)
 
 
-def _run(work: Coroutine[Any, Any, None]) -> None:
+def _run(work: Coroutine[Any, Any, None], terminal: Terminal = terminal) -> None:
     """Run a command, explaining any problem in one line."""
     try:
         asyncio.run(work)
@@ -125,6 +132,73 @@ def chat(
 ) -> None:
     """Chat with Derrick about a project."""
     _run(_chat(model, workspace, continue_, resume))
+
+
+@app.command()
+def run(
+    prompt: Annotated[str, typer.Argument(help='What to do, or "-" to read it from the input.')],
+    model: ModelOption = None,
+    workspace: WorkspaceOption = None,
+    allow: Annotated[
+        list[str] | None,
+        typer.Option(help="Let Derrick use a tool that needs permission. Can be repeated."),
+    ] = None,
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Let it change files and run commands.")
+    ] = False,
+) -> None:
+    """Do one task, without asking anything. For scripts.
+
+    The answer goes to standard output, and everything else to standard error.
+    """
+    progress = Terminal(Console(stderr=True, highlight=False))
+    _run(_run_once(progress, prompt, model, workspace, allow or [], yes), progress)
+
+
+async def _run_once(
+    progress: Terminal,
+    prompt: str,
+    model: str | None,
+    directory: Path | None,
+    allow: list[str],
+    yes: bool,
+) -> None:
+    if prompt == "-":
+        prompt = sys.stdin.read()
+    if not prompt.strip():
+        raise UsageError("say what to do")
+    config = load_config()
+    chosen = parse_model(model, config) if model else default_model(config)
+    workspace = _find_workspace(directory)
+    async with open_engine(config, TaskOrigin.CLI) as engine:
+        names = {tool.name for tool, _ in engine.tools} - {"remember"}
+        if unknown := set(allow) - names:
+            raise UsageError(f"--allow can't be {min(unknown)!r}. Try: {', '.join(sorted(names))}")
+        if workspace is None:
+            progress.say("This directory is too broad or private to work in.", "yellow")
+        elif _has_unapproved_instructions(engine.approvals.is_approved, workspace):
+            progress.say(
+                f"Ignoring {WORKSPACE_FILE}, because you haven't approved it in a chat.", "yellow"
+            )
+        answer = await run_task(
+            engine,
+            progress,
+            prompt=prompt,
+            model=chosen,
+            workspace=workspace,
+            allowed=names if yes else set(allow),
+        )
+    if answer is None:
+        raise typer.Exit(1)
+    sys.stdout.write(f"{clean(answer)}\n")
+
+
+def _has_unapproved_instructions(is_approved: Callable[[Path, str], bool], workspace: Path) -> bool:
+    try:
+        text = read_workspace_instructions(workspace)
+    except InstructionError:
+        return True
+    return bool(text) and not is_approved(workspace, text)
 
 
 async def _chat(
@@ -182,7 +256,7 @@ def _welcome(model: str, workspace: Path | None) -> None:
     picture = logo(terminal.console)
     grid = Table.grid(padding=(0, 3))
     if picture:
-        grid.add_column(width=LOGO_WIDTH)
+        grid.add_column(no_wrap=True)
         grid.add_column(vertical="middle")
         grid.add_row(picture, details)
     else:

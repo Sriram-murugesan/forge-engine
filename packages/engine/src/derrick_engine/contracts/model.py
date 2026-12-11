@@ -116,6 +116,7 @@ class ProviderErrorKind(StrEnum):
     TIMEOUT = "timeout"
     UNAVAILABLE = "unavailable"
     INVALID_REQUEST = "invalid_request"
+    CONTEXT_TOO_LONG = "context_too_long"
     UNSUPPORTED = "unsupported"
     INVALID_RESPONSE = "invalid_response"
 

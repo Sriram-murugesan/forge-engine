@@ -20,6 +20,7 @@ from derrick_engine.contracts import (
 )
 from derrick_engine.events import EventBus, Subscription
 from derrick_engine.instructions import InstructionError
+from derrick_engine.memory import MemoryProblem, MemoryStore
 from derrick_engine.providers import ModelRouter
 from derrick_engine.runtime.run import TaskRun, TaskStoppedError
 from derrick_engine.sessions import Session, SessionError, SessionStore
@@ -45,6 +46,7 @@ class AgentRuntime:
         origin: TaskOrigin,
         sessions: SessionStore | None = None,
         is_approved: Callable[[Path, str], bool] = lambda workspace, text: False,
+        memory: MemoryStore | None = None,
         user_directory: Path | None = None,
     ) -> None:
         """
@@ -58,6 +60,7 @@ class AgentRuntime:
         self._origin = origin
         self._store = sessions
         self._is_approved = is_approved
+        self._memory = memory
         self._user_directory = user_directory
         self._bus = EventBus()
         self._runs: dict[str, TaskRun] = {}
@@ -136,6 +139,7 @@ class AgentRuntime:
             tools=self._tools,
             publish=self._bus.publish,
             is_approved=self._is_approved,
+            memory=self._memory,
             user_directory=self._user_directory,
         )
         self._runs[task.id] = run
@@ -171,6 +175,8 @@ class AgentRuntime:
             case ProviderError() as error:
                 run.end_failed(FailureReason.PROVIDER_ERROR, str(error))
             case InstructionError() as error:
+                run.end_failed(FailureReason.INSTRUCTIONS, str(error))
+            case MemoryProblem() as error:
                 run.end_failed(FailureReason.INSTRUCTIONS, str(error))
             case SessionError() as error:
                 run.end_failed(FailureReason.SESSION, str(error))

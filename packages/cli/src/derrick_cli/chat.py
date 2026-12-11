@@ -9,6 +9,7 @@ from derrick_engine.config import ConfigError, set_default_model
 from derrick_engine.contracts import (
     AgentEvent,
     CancelTask,
+    ContextShortened,
     ExecutionResult,
     ExecutionStatus,
     ModelCallCompleted,
@@ -34,6 +35,7 @@ from derrick_engine.instructions import (
     InstructionError,
     read_workspace_instructions,
 )
+from derrick_engine.memory import MemoryProblem
 from derrick_engine.runtime import CommandError
 from derrick_engine.sessions import SessionError
 from rich.table import Table
@@ -51,6 +53,8 @@ COMMANDS = {
     "/model": "change the model",
     "/new": "start a new conversation",
     "/resume": "go back to an earlier conversation",
+    "/remember": "remember something about this project",
+    "/memory": "see what Derrick remembers, and remove things",
     "/exit": "leave",
 }
 
@@ -121,6 +125,8 @@ class Chat:
         """Carry out a command, returning whether to continue."""
         name, _, argument = text.partition(" ")
         possible = [command for command in COMMANDS if command.startswith(name)]
+        if name in COMMANDS:
+            possible = [name]
         if len(possible) != 1:
             self._terminal.say(f"There is no {name} command. Try /help.", "yellow")
             return True
@@ -140,6 +146,10 @@ class Chat:
                 await self._change_model(argument.strip())
             case "/resume":
                 await self._resume()
+            case "/remember":
+                await self._remember(argument.strip())
+            case "/memory":
+                await self._show_memories()
         return True
 
     async def _change_model(self, name: str) -> None:
@@ -200,6 +210,38 @@ class Chat:
         self._tokens = 0
         title = next(session.title for session in sessions if session.id == chosen)
         self._terminal.say(f"Continuing: {title}", "dim")
+
+    async def _remember(self, text: str) -> None:
+        if self._workspace is None:
+            self._terminal.say("There is no project to remember things about.", "yellow")
+            return
+        if not text:
+            self._terminal.say("Say what: /remember we use tabs, not spaces", "yellow")
+            return
+        try:
+            await self._engine.memory.add(self._workspace, text)
+        except MemoryProblem as exc:
+            self._terminal.error(str(exc))
+            return
+        self._terminal.say("Derrick will remember that about this project.", "dim")
+
+    async def _show_memories(self) -> None:
+        try:
+            memories = await self._engine.memory.list(self._workspace) if self._workspace else ()
+            if not memories:
+                self._terminal.say("Nothing yet. To add something: /remember", "dim")
+                return
+            chosen = await choose(
+                "What Derrick remembers about this project. Choose one to remove:",
+                [("", "Keep them all"), *((memory.id, memory.text) for memory in memories)],
+            )
+            if chosen:
+                await self._engine.memory.remove(chosen)
+                self._terminal.say("Forgotten.", "dim")
+        except (KeyboardInterrupt, EOFError):
+            return
+        except MemoryProblem as exc:
+            self._terminal.error(str(exc))
 
     async def _prompt(self, text: str) -> None:
         try:
@@ -291,6 +333,8 @@ class Chat:
                 terminal.end_answer()
                 if event.will_retry:
                     terminal.say("The model's answer was unusable. Trying again…", "yellow")
+            case ContextShortened():
+                terminal.say("\nThis chat is getting long, so Derrick summarized the start.", "dim")
             case TaskFailed():
                 self._keep_unfinished()
                 terminal.error(event.message)
@@ -323,7 +367,12 @@ class Chat:
     def _show_result(self, result: ExecutionResult) -> None:
         output = result.output.rstrip()
         lines = [(line, "dim") for line in output.split("\n") if line]
-        if not result.error and result.tool_name in ("read_file", "list_files"):
+        if not result.error and result.tool_name in (
+            "read_file",
+            "list_files",
+            "find_files",
+            "search_files",
+        ):
             # The output is for the model. The user has the files already.
             count = len(output.split("\n"))
             unit = "line" if result.tool_name == "read_file" else "item"

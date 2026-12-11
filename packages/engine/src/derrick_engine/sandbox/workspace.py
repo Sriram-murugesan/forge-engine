@@ -1,6 +1,8 @@
 """File access that cannot leave a directory."""
 
+import fnmatch
 import os
+import re
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -15,6 +17,9 @@ from derrick_engine.storage import data_dir
 # Changing these could run code outside the sandbox, or give Derrick new instructions.
 PROTECTED_NAMES = frozenset({".git"})
 PROTECTED_PATHS = frozenset({Path(WORKSPACE_FILE)})
+
+# Full of files that nobody wrote, so not worth searching.
+UNINTERESTING = frozenset({".git", ".mypy_cache", ".venv", "__pycache__", "node_modules", "venv"})
 
 _SYSTEM_DIRECTORIES = ("/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sys", "/usr")
 
@@ -93,6 +98,23 @@ class Workspace:
                     os.unlink(temporary, dir_fd=parent)
                 raise
 
+    def find(self, pattern: str, limit: int) -> list[str]:
+        """Find files whose name or path matches a pattern such as *.py or src/**/test_*."""
+        pattern = pattern.removeprefix("./")
+        # "**/" may match nothing, and here "*" already crosses directories.
+        matches = re.compile(fnmatch.translate(re.sub(r"\*\*/", "*", pattern)), re.IGNORECASE).match
+        found: list[str] = []
+        for parent, directories, names in os.walk(self.root):
+            directories[:] = sorted(set(directories) - UNINTERESTING)
+            here = Path(parent).relative_to(self.root)
+            for name in sorted(names):
+                path = _text((here / name).as_posix())
+                if matches(path) or ("/" not in pattern and matches(_text(name))):
+                    found.append(path)
+                    if len(found) > limit:
+                        return found
+        return found
+
     def list(self, path: str) -> list[str]:
         """Name a directory's entries. Directories end in "/" and links in "@"."""
         relative = self._locate(path)
@@ -151,9 +173,13 @@ def _check_not_secret(path: str, relative: Path) -> None:
         raise WorkspaceError(f"{path} may hold secrets, so only the user can open it")
 
 
-def _label(entry: "os.DirEntry[str]") -> str:
+def _text(name: str) -> str:
     # Names can be any bytes, but must be valid text to send to a model.
-    name = entry.name.encode(errors="surrogateescape").decode(errors="replace")
+    return name.encode(errors="surrogateescape").decode(errors="replace")
+
+
+def _label(entry: "os.DirEntry[str]") -> str:
+    name = _text(entry.name)
     if entry.is_symlink():
         return f"{name}@"
     return f"{name}/" if entry.is_dir(follow_symlinks=False) else name

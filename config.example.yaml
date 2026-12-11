@@ -43,5 +43,5 @@ sandbox:
   programs: []
 
 retry:
-  max_attempts: 3
-  max_delay_seconds: 30
+  max_attempts: 5
+  max_delay_seconds: 60

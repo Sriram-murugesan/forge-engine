@@ -63,6 +63,12 @@ class ModelCallFailed(_Event):
     will_retry: bool
 
 
+class ContextShortened(_Event):
+    """The conversation got too long for the model, so it no longer sees all of it."""
+
+    type: Literal["context_shortened"] = "context_shortened"
+
+
 class ToolCallRequested(_Event):
     """The model asked for a tool. Nothing has been checked or run yet."""
 
@@ -123,6 +129,7 @@ type AgentEvent = Annotated[
     | TextDelta
     | ModelCallCompleted
     | ModelCallFailed
+    | ContextShortened
     | ToolCallRequested
     | PermissionRequested
     | PermissionResolved

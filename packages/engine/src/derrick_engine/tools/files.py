@@ -6,13 +6,14 @@ import re
 from pydantic import Field
 
 from derrick_engine.contracts import Permission
-from derrick_engine.sandbox import REMOVED, WorkspaceError
+from derrick_engine.sandbox import REMOVED, WorkspaceError, replace_text
 from derrick_engine.tools.base import Arguments, Tool, ToolContext, ToolError, ToolOutput
 
 MAX_FILE_BYTES = 10_000_000
 # Less than the context limit, which would otherwise cut the middle out of a file.
 MAX_READ_CHARS = 18_000
 MAX_ENTRIES = 1000
+MAX_FOUND = 200
 
 
 class ListFilesArguments(Arguments):
@@ -88,20 +89,88 @@ class WriteFileArguments(Arguments):
 
 class WriteFile(Tool[WriteFileArguments]):
     name = "write_file"
-    description = "Create a file in the workspace, or replace all of an existing one."
+    description = (
+        "Create a file in the workspace, or replace all of an existing one. "
+        "To change part of a file, use edit_file instead."
+    )
     permissions = frozenset({Permission.FILESYSTEM_WRITE})
     arguments_type = WriteFileArguments
 
     async def run(self, arguments: WriteFileArguments, context: ToolContext) -> ToolOutput:
         workspace = context.require_workspace()
-        if REMOVED in arguments.content:
-            raise ToolError(
-                "this would replace a real secret in the file with a placeholder. "
-                "Ask the user to make this change"
-            )
+        _check_no_placeholder(arguments.content)
         data = arguments.content.encode()
         try:
             await asyncio.to_thread(workspace.write, arguments.path, data)
         except WorkspaceError as exc:
             raise ToolError(str(exc)) from None
         return ToolOutput(f"Wrote {len(data):,} bytes to {arguments.path}")
+
+
+class EditFileArguments(Arguments):
+    path: str = Field(description="Relative to the workspace.")
+    old_text: str = Field(
+        min_length=1,
+        description="Text to replace, copied exactly. It must appear only once in the file, so "
+        "include whole lines, and enough of them.",
+    )
+    new_text: str = Field(description="What to put in its place.")
+    replace_all: bool = Field(default=False, description="Replace it everywhere in the file.")
+
+
+class EditFile(Tool[EditFileArguments]):
+    name = "edit_file"
+    description = "Change part of a text file in the workspace. Read the file first."
+    permissions = frozenset({Permission.FILESYSTEM_WRITE})
+    arguments_type = EditFileArguments
+
+    async def run(self, arguments: EditFileArguments, context: ToolContext) -> ToolOutput:
+        workspace = context.require_workspace()
+        _check_no_placeholder(arguments.old_text + arguments.new_text)
+
+        def edit() -> None:
+            data = workspace.read(arguments.path, MAX_FILE_BYTES)
+            changed = replace_text(
+                data.decode(),
+                arguments.old_text,
+                arguments.new_text,
+                everywhere=arguments.replace_all,
+            )
+            workspace.write(arguments.path, changed.encode())
+
+        try:
+            await asyncio.to_thread(edit)
+        except WorkspaceError as exc:
+            raise ToolError(str(exc)) from None
+        except UnicodeDecodeError:
+            raise ToolError(f"{arguments.path} is not a UTF-8 text file") from None
+        return ToolOutput(f"Changed {arguments.path}")
+
+
+class FindFilesArguments(Arguments):
+    pattern: str = Field(min_length=1, description="Such as *.py, or src/**/test_*.")
+
+
+class FindFiles(Tool[FindFilesArguments]):
+    name = "find_files"
+    description = "Find files anywhere in the workspace by name."
+    permissions = frozenset({Permission.FILESYSTEM_READ})
+    arguments_type = FindFilesArguments
+
+    async def run(self, arguments: FindFilesArguments, context: ToolContext) -> ToolOutput:
+        workspace = context.require_workspace()
+        found = await asyncio.to_thread(workspace.find, arguments.pattern, MAX_FOUND)
+        if not found:
+            return ToolOutput("No files match.")
+        shown = "\n".join(found[:MAX_FOUND])
+        if len(found) > MAX_FOUND:
+            return ToolOutput(f"{shown}\n(there are more: be more specific)", truncated=True)
+        return ToolOutput(shown)
+
+
+def _check_no_placeholder(text: str) -> None:
+    if REMOVED in text:
+        raise ToolError(
+            "this would replace a real secret in the file with a placeholder. "
+            "Ask the user to make this change"
+        )

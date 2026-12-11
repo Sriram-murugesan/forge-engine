@@ -17,6 +17,9 @@ from derrick_engine.contracts import (
     ProviderErrorKind,
 )
 
+# Limits are usually per minute, so trying again at once is pointless.
+_RATE_LIMIT_PATIENCE = 10
+
 
 class ModelRouter:
     """Chooses the provider, checks the model can do what is asked, and retries.
@@ -139,7 +142,10 @@ class ModelRouter:
             raise error
         longest = self._retry.max_delay_seconds
         if error.retry_after_seconds is None:
-            delay = min(longest, self._retry.base_delay_seconds * 2 ** (attempt - 1))
+            base = self._retry.base_delay_seconds
+            if error.kind is ProviderErrorKind.RATE_LIMITED:
+                base *= _RATE_LIMIT_PATIENCE
+            delay = min(longest, base * 2 ** (attempt - 1))
             delay *= random.uniform(0.5, 1)  # noqa: S311 - spreads out retries
         elif error.retry_after_seconds <= longest:
             delay = error.retry_after_seconds

@@ -5,7 +5,7 @@ go in: Derrick's own instructions, the user's, and those of a workspace the user
 approved. Earlier ones take priority.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from importlib.resources import files
 from pathlib import Path
 
@@ -26,15 +26,20 @@ def load_system_message(
     *,
     is_approved: Callable[[str], bool] = lambda text: False,
     user_directory: Path | None = None,
+    memories: Sequence[str] = (),
 ) -> SystemMessage:
     """Combine all the instructions that apply.
 
     A workspace's are left out unless `is_approved` accepts the text, because they will be
-    obeyed. `user_directory` defaults to the config directory.
+    obeyed. `user_directory` defaults to the config directory. `memories` must be things
+    the user wrote or approved.
     """
     sections = [files(__package__).joinpath("core.md").read_text(encoding="utf-8")]
     if text := _read(user_directory or config_dir(), USER_FILE):
         sections.append(f"# The user's instructions\n\n{text}")
+    if memories:
+        facts = "\n".join(f"- {memory}" for memory in memories)
+        sections.append(f"# What the user asked you to remember\n\n{facts}")
     if workspace is not None:
         try:
             text = read_workspace_instructions(workspace)
@@ -43,6 +48,12 @@ def load_system_message(
         if text and is_approved(text):
             sections.append(f"# This workspace's instructions\n\n{text}")
     return SystemMessage(content="\n\n".join(section.strip() for section in sections))
+
+
+def load_summary_instructions() -> SystemMessage:
+    """How to summarize a conversation."""
+    text = files(__package__).joinpath("summary.md").read_text(encoding="utf-8")
+    return SystemMessage(content=text.strip())
 
 
 def read_workspace_instructions(workspace: Path) -> str:

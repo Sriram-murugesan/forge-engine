@@ -7,10 +7,11 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
-from derrick_engine.context import Conversation
+from derrick_engine.context import NO_SUMMARY, ContextWindow, Conversation
 from derrick_engine.contracts import (
     AgentEvent,
     AgentTask,
+    ContextShortened,
     ExecutionResult,
     ExecutionStatus,
     FailureReason,
@@ -40,13 +41,17 @@ from derrick_engine.contracts import (
     ToolExecutionProgress,
     ToolExecutionStarted,
     ToolExecutor,
+    UserMessage,
     new_id,
 )
-from derrick_engine.instructions import load_system_message
+from derrick_engine.instructions import load_summary_instructions, load_system_message
+from derrick_engine.memory import MemoryStore
 from derrick_engine.providers import ModelRouter
 
 # How many times in a row to try again when a model produces something unusable.
 MAX_MODEL_MISTAKES = 2
+# How many times in a row to try with less, when a model says it was sent too much.
+MAX_SHRINKS = 3
 
 
 class TaskStoppedError(Exception):
@@ -68,6 +73,7 @@ class TaskRun:
         tools: ToolExecutor,
         publish: Callable[[AgentEvent], None],
         is_approved: Callable[[Path, str], bool],
+        memory: MemoryStore | None,
         user_directory: Path | None,
     ) -> None:
         self.task = task
@@ -75,6 +81,7 @@ class TaskRun:
         self._tools = tools
         self._publish = publish
         self._is_approved = is_approved
+        self._memory = memory
         self._user_directory = user_directory
         self._sequence = 0
         self._permission_requests: dict[str, asyncio.Future[PermissionDecision]] = {}
@@ -136,27 +143,36 @@ class TaskRun:
             workspace,
             is_approved=lambda text: workspace is not None and self._is_approved(workspace, text),
             user_directory=self._user_directory,
+            memories=[memory.text for memory in await self._memory.list(workspace)]
+            if self._memory and workspace
+            else (),
         )
         tools = tuple(self._tools.definitions(self.task))
+        model = self.task.model
+        window = ContextWindow(await self._models.capabilities(model.provider, model.model), tools)
         limit = self.task.limits.max_iterations
-        mistakes = 0
+        mistakes = shrinks = 0
         for iteration in range(1, limit + 1):
+            if await window.fit(system, self._conversation, self._summarize):
+                self.emit(ContextShortened)
             try:
-                response = await self._call_model(iteration, system, tools)
+                response = await self._call_model(iteration, system, tools, window)
             except ProviderError as error:
-                mistakes += 1
-                will_retry = (
-                    error.kind is ProviderErrorKind.INVALID_RESPONSE
-                    and mistakes <= MAX_MODEL_MISTAKES
-                    and iteration < limit
-                )
+                will_retry = False
+                if error.kind is ProviderErrorKind.INVALID_RESPONSE:
+                    mistakes += 1
+                    will_retry = mistakes <= MAX_MODEL_MISTAKES and iteration < limit
+                elif error.kind is ProviderErrorKind.CONTEXT_TOO_LONG:
+                    shrinks += 1
+                    will_retry = shrinks <= MAX_SHRINKS and iteration < limit
+                    window.shrink()
                 self.emit(
                     ModelCallFailed, iteration=iteration, message=str(error), will_retry=will_retry
                 )
                 if not will_retry:
                     raise
                 continue
-            mistakes = 0
+            mistakes = shrinks = 0
 
             calls = self._conversation.add_response(response)
             if response.finish_reason is FinishReason.CONTENT_FILTER:
@@ -180,13 +196,18 @@ class TaskRun:
         )
 
     async def _call_model(
-        self, iteration: int, system: SystemMessage, tools: Sequence[ToolDefinition]
+        self,
+        iteration: int,
+        system: SystemMessage,
+        tools: Sequence[ToolDefinition],
+        window: ContextWindow,
     ) -> ModelResponse:
         request = ModelRequest(
             model=self.task.model.model,
-            messages=(system, *self._conversation.messages),
+            messages=(system, *self._conversation.visible),
             tools=tuple(tools),
         )
+        window.prepare(request.messages)
         response: ModelResponse | None = None
         async with aclosing(self._models.stream(self.task.model.provider, request)) as items:
             async for item in items:
@@ -195,6 +216,7 @@ class TaskRun:
                 else:
                     response = item.response
         assert response is not None, "the router guarantees a response"  # noqa: S101
+        window.learn(response.usage)
         finished = response.finish_reason in (FinishReason.STOP, FinishReason.TOOL_CALLS)
         finished = finished or response.finish_reason is FinishReason.UNKNOWN
         if finished and not response.tool_calls and not response.text.strip():
@@ -203,6 +225,22 @@ class TaskRun:
             )
         self.emit(ModelCallCompleted, iteration=iteration, usage=response.usage)
         return response
+
+    async def _summarize(self, transcript: str) -> str:
+        """Have the model summarize, or say that it couldn't."""
+        request = ModelRequest(
+            model=self.task.model.model,
+            messages=(load_summary_instructions(), UserMessage(content=transcript)),
+        )
+        text = ""
+        try:
+            async with aclosing(self._models.stream(self.task.model.provider, request)) as items:
+                async for item in items:
+                    if not isinstance(item, ModelTextDelta):
+                        text = item.response.text
+        except ProviderError:
+            return NO_SUMMARY  # if it matters, the next call will fail too
+        return text
 
     async def _handle_call(self, call: ToolCall, *, cut_off: bool) -> None:
         self.emit(ToolCallRequested, call=call)

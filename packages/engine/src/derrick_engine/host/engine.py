@@ -6,6 +6,7 @@ from derrick_engine.config import Config, PermissionRule, load_api_keys
 from derrick_engine.contracts import ModelCapabilities, ModelRef, TaskOrigin, ToolDefinition
 from derrick_engine.execution import ExecutionManager, create_tools
 from derrick_engine.instructions import InstructionApprovals
+from derrick_engine.memory import MemoryStore
 from derrick_engine.permissions import PermissionManager
 from derrick_engine.providers import ModelRouter, create_router
 from derrick_engine.runtime import AgentRuntime
@@ -26,6 +27,7 @@ class Engine:
     runtime: AgentRuntime
     sessions: SessionStore
     approvals: InstructionApprovals
+    memory: MemoryStore
     sandbox: Sandbox | None
     """None if commands can't run here."""
     _models: ModelRouter
@@ -54,7 +56,6 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
     Raises `ConfigError` or `StorageError` if it can't start.
     """
     sandbox = await Sandbox.detect(config.sandbox.programs)
-    tools = create_tools(sandbox)
     permissions = PermissionManager(config.permissions)
     async with (
         create_router(config, load_api_keys(config)) as models,
@@ -62,6 +63,8 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
     ):
         approvals = await InstructionApprovals.load(database)
         sessions = SessionStore(database, origin)
+        memory = MemoryStore(database)
+        tools = create_tools(sandbox, memory)
         executor = ExecutionManager(
             registry=tools, permissions=permissions, audit=AuditLog(database)
         )
@@ -71,12 +74,14 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
             origin=origin,
             sessions=sessions,
             is_approved=approvals.is_approved,
+            memory=memory,
         ) as runtime:
             yield Engine(
                 config=config,
                 runtime=runtime,
                 sessions=sessions,
                 approvals=approvals,
+                memory=memory,
                 sandbox=sandbox,
                 _models=models,
                 _tools=tools,

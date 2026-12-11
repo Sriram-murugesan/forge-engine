@@ -159,3 +159,25 @@ class TestAnswers:
         user, permissions = User(DENY, ONCE), manager()
         await permissions.authorize(task(), WRITE, "{}", user)
         assert (await permissions.authorize(task(), WRITE, "{}", user)).allowed
+
+
+class TestMemory:
+    """The model obeys memories, so the user has to see each one."""
+
+    REMEMBER = tool(Permission.MEMORY_WRITE)
+
+    async def test_always_asks(self) -> None:
+        permissions = manager(memory_write="allow")
+        assert permissions.rule(task(), self.REMEMBER) is PermissionRule.ASK
+        user = User(SESSION, SESSION)
+        for _ in range(2):
+            assert (await permissions.authorize(task(), self.REMEMBER, "{}", user)).allowed
+        assert user.asked == 2
+
+    async def test_can_be_turned_off(self) -> None:
+        rule = manager(memory_write="deny").rule(task(), self.REMEMBER)
+        assert rule is PermissionRule.DENY
+
+    async def test_not_from_a_browser(self) -> None:
+        rule = manager().rule(task(origin=TaskOrigin.BROWSER), self.REMEMBER)
+        assert rule is PermissionRule.DENY

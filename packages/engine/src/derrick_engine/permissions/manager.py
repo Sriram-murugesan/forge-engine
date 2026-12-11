@@ -17,7 +17,9 @@ from derrick_engine.contracts import (
 MAX_REFUSALS = 3
 
 _FILES = frozenset({Permission.FILESYSTEM_READ, Permission.FILESYSTEM_WRITE})
-_NEEDS_WORKSPACE = _FILES | {Permission.PROCESS_EXECUTE}
+_NEEDS_WORKSPACE = _FILES | {Permission.PROCESS_EXECUTE, Permission.MEMORY_WRITE}
+# Memories are obeyed, so the user must approve the text of each one.
+_ALWAYS_ASK = frozenset({Permission.MEMORY_WRITE})
 # A web page can influence a browser task, so it must never reach the user's machine.
 _NEVER_FOR_BROWSER = _NEEDS_WORKSPACE
 
@@ -67,7 +69,7 @@ class PermissionManager:
         for rule in (PermissionRule.DENY, PermissionRule.ASK):
             if rule in rules:
                 return rule
-        return PermissionRule.ALLOW
+        return PermissionRule.ASK if tool.permissions & _ALWAYS_ASK else PermissionRule.ALLOW
 
     async def authorize(
         self, task: AgentTask, tool: ToolDefinition, arguments: str, ask: Ask
@@ -107,6 +109,6 @@ class PermissionManager:
             refusals.calls.add((tool.name, arguments))
             refusals.counts[tool.name] = refusals.counts.get(tool.name, 0) + 1
             return Authorization(False, DecidedBy.USER, "the user refused permission")
-        if decision is PermissionDecision.ALLOW_FOR_SESSION:
+        if decision is PermissionDecision.ALLOW_FOR_SESSION and not tool.permissions & _ALWAYS_ASK:
             self._grants.add(grant)
         return Authorization(True, DecidedBy.USER)

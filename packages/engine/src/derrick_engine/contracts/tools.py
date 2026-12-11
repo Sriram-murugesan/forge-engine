@@ -22,6 +22,7 @@ class Permission(StrEnum):
     NETWORK_ACCESS = "network.access"
     BROWSER_READ = "browser.read"
     BROWSER_INTERACT = "browser.interact"
+    MEMORY_WRITE = "memory.write"
 
 
 class ToolDefinition(Contract):

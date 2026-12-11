@@ -128,6 +128,11 @@ class TestRetries:
                 await harness.run()
         assert harness.provider.calls == attempts
 
+    async def test_rate_limits_need_more_patience(self) -> None:
+        harness = Harness([ProviderError(ProviderErrorKind.RATE_LIMITED, "slow")], [DONE])
+        await harness.run()
+        assert 5 <= harness.delays[0] <= 10
+
     async def test_bugs_are_not_hidden(self) -> None:
         with pytest.raises(ZeroDivisionError):
             await Harness([ZeroDivisionError()], [DONE]).run()
@@ -205,3 +210,21 @@ class TestErrors:
 
     async def test_rejected_key_detail_is_dropped(self) -> None:
         assert str(status_error("p", 401, "Incorrect key sk-...abc")) == "p: HTTP 401"
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "too_long"),
+    [
+        (413, None, True),
+        (413, "Request too large for model", True),
+        (400, "This endpoint's maximum context length is 131072 tokens", True),
+        (400, "the input length exceeds the context length", True),
+        (400, "Please reduce the length of the messages or completion", True),
+        (400, "invalid model", False),
+        (400, {"odd": 1}, False),
+        (429, "too many tokens per minute", False),
+    ],
+)
+def test_too_long(status: int, detail: object, too_long: bool) -> None:
+    kind = status_error("p", status, detail).kind
+    assert (kind is ProviderErrorKind.CONTEXT_TOO_LONG) is too_long

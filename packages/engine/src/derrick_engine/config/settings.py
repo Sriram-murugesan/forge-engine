@@ -42,9 +42,9 @@ class TimeoutSettings(Contract):
 
 
 class RetrySettings(Contract):
-    max_attempts: int = Field(default=3, ge=1, le=10)
+    max_attempts: int = Field(default=5, ge=1, le=10)
     base_delay_seconds: float = Field(default=0.5, ge=0)
-    max_delay_seconds: float = Field(default=30, ge=0)
+    max_delay_seconds: float = Field(default=60, ge=0)
     """If a provider asks for a longer wait than this, the request fails instead."""
 
 

@@ -109,14 +109,18 @@ class Sandbox:
         command: str,
         workspace: Workspace,
         *,
+        writable: bool = True,
         max_output: int = 20_000,
         on_output: Callable[[str], None] = lambda text: None,
     ) -> CommandResult:
-        """Run a shell command. If cancelled, kills it and everything it started."""
+        """Run a shell command. If cancelled, kills it and everything it started.
+
+        Unless `writable`, it can only read the workspace.
+        """
         found = await asyncio.to_thread(_scan, workspace.root)
         with _empty() as empty:
             return await self._run(
-                [*self._arguments(workspace, found, empty), "/bin/sh", "-c", command],
+                [*self._arguments(workspace, found, empty, writable), "/bin/sh", "-c", command],
                 workspace.root,
                 _Output(max_output, on_output),
             )
@@ -165,7 +169,9 @@ class Sandbox:
             process.kill()
         return True
 
-    def _arguments(self, workspace: Workspace, found: "_Found", empty: Path) -> list[str]:
+    def _arguments(
+        self, workspace: Workspace, found: "_Found", empty: Path, writable: bool
+    ) -> list[str]:
         root = str(workspace.root)
         search_path = ":".join([*map(str, self._programs.searched), _PATH])
         arguments = [
@@ -200,7 +206,7 @@ class Sandbox:
             arguments += ["--ro-bind-try", system_file, system_file]
         for program in self._programs.shared:
             arguments += ["--ro-bind-try", str(program), str(program)]
-        arguments += ["--bind", root, root]
+        arguments += ["--bind" if writable else "--ro-bind", root, root]
         for protected in found.protected:
             arguments += ["--ro-bind", str(protected), str(protected)]
         # A mount stays with its file, so renaming a parent directory uncovers nothing.

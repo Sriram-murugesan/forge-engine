@@ -1,6 +1,6 @@
 # Architecture
 
-Every module here exists except `memory`. Of the interfaces, only the CLI exists.
+Every module here exists. Of the interfaces, only the CLI exists.
 The rest is the design that later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
 
 ## Overview
@@ -38,7 +38,7 @@ Each is a package in `derrick_engine`.
 | `instructions` | Loading and ranking trusted instructions | Untrusted content |
 | `context` | Choosing what fits in the model's window | Saving anything |
 | `sessions` | Saved conversation history | Long-lived facts |
-| `memory` | Long-lived facts and their retrieval | Conversation history |
+| `memory` | Long-lived facts about a workspace | Conversation history |
 | `tools` | Registry: which tools exist | Running them |
 | `permissions` | Deciding whether a call is allowed, asking if needed | Enforcing the decision |
 | `execution` | The only path that runs tools; enforces permissions and timeouts | Deciding policy |
@@ -108,7 +108,23 @@ Every task ends with exactly one `TaskCompleted`, `TaskFailed` or `TaskCancelled
 Tasks in a session share a conversation, and run one at a time. Conversations are saved in the
 database after each step, so being killed loses at most one. They can include file contents, so only
 the user can read the database. Each belongs to one kind of interface, so a conversation that a web
-page influenced can't continue in the terminal. Until Milestone 6 manages context size, a very long one will eventually fail.
+page influenced can't continue in the terminal.
+
+### Long conversations
+
+Before each call, `context` estimates whether the conversation fits the model's window, leaving room
+for an answer. If it doesn't:
+
+1. no tool result may take more than a quarter of the space;
+2. results older than the last two steps are left out, as the model can ask again;
+3. if that isn't enough, the model itself summarizes the older messages, which the summary replaces.
+
+Only what the model sees changes. What is saved is always complete. Nobody but the provider knows how
+many tokens a text is, so the estimate is corrected each time a provider reports it, and if a provider
+says a request was too long, Derrick tries again with less.
+
+A summary is sent as the model's own words, not the user's, because it may repeat text from files. It
+isn't saved, so continuing a long conversation later makes a new one.
 
 ## Instructions
 
@@ -116,7 +132,9 @@ The system message combines these, with earlier ones taking priority:
 
 1. Derrick's own, in `instructions/core.md`.
 2. The user's, in `~/.config/derrick/instructions.md`.
-3. The workspace's, in `DERRICK.md`, if the user has approved its exact text.
+3. What the user asked Derrick to remember about the workspace. A model can suggest a memory, but the
+   user must approve each one's exact text.
+4. The workspace's, in `DERRICK.md`, if the user has approved its exact text.
 
 Agent-specific and task-specific instructions will be added when there is more than one kind of
 agent.
@@ -125,9 +143,14 @@ agent.
 
 | Tool | Permission | By default |
 |---|---|---|
-| `list_files`, `read_file` | `filesystem.read` | Allowed, in the workspace |
-| `write_file` | `filesystem.write` | Asks |
+| `list_files`, `find_files`, `read_file` | `filesystem.read` | Allowed, in the workspace |
+| `search_files`, `git` | `filesystem.read` | Allowed. Only exist if the sandbox works |
+| `edit_file`, `write_file` | `filesystem.write` | Asks, showing the difference |
 | `run_command` | `process.execute` | Asks. Only exists if the sandbox works |
+| `remember` | `memory.write` | Always asks, whatever the config says |
+
+`search_files` and `git` run programs without asking, so they get a stricter sandbox in which even the
+workspace is read-only. A repository's own Git settings can make Git run anything.
 
 For each call, `execution` checks the arguments, gets a decision from `permissions`, records it in
 the audit log, and only then runs the tool. If it can't be recorded, it doesn't run.
@@ -260,7 +283,7 @@ that it really works, not just that it is installed.
 ### Bottlenecks
 
 - **Context size.** Small local models fill up quickly. Tool output is truncated and marked
-  as such; budgeting and compression come in Milestone 6.
+  as such, and [old messages are left out](#long-conversations).
 - **SQLite writes.** Two processes may write at once. Use WAL mode, a busy timeout and short
   transactions.
 - **Event volume.** Streaming can outrun a slow interface. Waiting text is merged into one

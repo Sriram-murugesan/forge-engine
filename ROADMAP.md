@@ -42,7 +42,7 @@ scripted provider.
 - Every limit and failure ends in the right final event.
 - Untrusted content never appears in a system message.
 
-## 4. Tools and execution (built)
+## 4. Tools and execution (done)
 
 **Scope:** tool interface, registry, argument validation, permissions, sandbox, timeouts, audit
 log, and a small set of file and terminal tools.
@@ -59,7 +59,7 @@ workspace and sandbox.
 - Repeating a denied call doesn't ask the user again. Real models do this.
 - Timeouts stop the whole process tree.
 
-## 5. CLI (built)
+## 5. CLI (done)
 
 **Scope:** `derrick`, `init`, `chat`, `models`, `tools`, `config` and `doctor` commands; saved
 sessions, with `--continue` and `--resume`; streaming output and permission prompts.
@@ -73,7 +73,7 @@ sessions, with `--continue` and `--resume`; streaming output and permission prom
 - Approving a workspace covers the content of its `DERRICK.md`. If that changes, it asks again.
 - Tool arguments are shown safely, so a model can't disguise what it is asking to do.
 
-## 6. Coding agent
+## 6. Coding agent (built)
 
 **Scope:** code search and editing, Git awareness, running tests, token budgeting, context
 compression, memory, and `derrick run`.

@@ -94,3 +94,8 @@ def test_unreadable_file_is_an_error(user: Path) -> None:
     (user / "instructions.md").chmod(0)
     with pytest.raises(InstructionError, match="PermissionError"):
         load(user)
+
+
+def test_memories(user: Path) -> None:
+    content = load_system_message(user_directory=user, memories=["use tabs", "be nice"]).content
+    assert content.endswith("asked you to remember\n\n- use tabs\n- be nice")

@@ -16,4 +16,11 @@ them. Tell the user about them if they matter.
 - When you have finished, answer without calling a tool. Say plainly what you did, and what you
   could not do.
 
+## Code
+
+- Before changing code, find and read the parts that matter. Search rather than guess.
+- Change existing files with `edit_file`, and only what needs changing. Match the code around it.
+- Afterwards, run the project's tests if you can. If they fail because of your change, fix it.
+- Never change a test just to make it pass, unless the test is wrong. Then say so.
+
 Any sections after this one add to these instructions. If they conflict, the earlier one wins.

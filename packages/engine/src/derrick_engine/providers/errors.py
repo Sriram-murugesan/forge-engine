@@ -1,6 +1,7 @@
 """Turns provider failures into `ProviderError`."""
 
 import math
+import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
@@ -8,6 +9,11 @@ from http import HTTPStatus
 from derrick_engine.contracts import ProviderError, ProviderErrorKind
 
 _MAX_DETAIL = 300
+_TOO_LONG = re.compile(
+    r"context.?(length|window|size)|maximum context|prompt is too long|too many tokens"
+    r"|reduce the length",
+    re.IGNORECASE,
+)
 
 
 def status_error(
@@ -30,6 +36,10 @@ def status_error(
         kind = ProviderErrorKind.TIMEOUT
     elif status >= HTTPStatus.INTERNAL_SERVER_ERROR:
         kind = ProviderErrorKind.UNAVAILABLE
+    elif status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE or (
+        isinstance(detail, str) and _TOO_LONG.search(detail)
+    ):
+        kind = ProviderErrorKind.CONTEXT_TOO_LONG
     else:
         kind = ProviderErrorKind.INVALID_REQUEST
 

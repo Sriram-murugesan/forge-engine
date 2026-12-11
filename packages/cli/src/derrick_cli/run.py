@@ -1,0 +1,89 @@
+"""Doing one task, without a conversation."""
+
+from collections.abc import Collection
+from pathlib import Path
+
+from derrick_engine.contracts import (
+    AgentEvent,
+    ContextShortened,
+    ModelCallFailed,
+    ModelRef,
+    PermissionDecision,
+    PermissionRequested,
+    ResolvePermission,
+    StartTask,
+    TaskCancelled,
+    TaskCompleted,
+    TaskFailed,
+    ToolCallRequested,
+    ToolExecutionFinished,
+    new_id,
+)
+from derrick_engine.host import Engine
+
+from derrick_cli.permission import summarize
+from derrick_cli.terminal import Terminal
+
+
+async def run_task(
+    engine: Engine,
+    terminal: Terminal,
+    *,
+    prompt: str,
+    model: ModelRef,
+    workspace: Path | None,
+    allowed: Collection[str],
+) -> str | None:
+    """Return the answer, or None if the task failed. Progress goes to the terminal.
+
+    Nobody is there to ask, so only tools in `allowed` may do what needs permission.
+    """
+    with engine.runtime.subscribe() as events:
+        engine.runtime.send(
+            StartTask(
+                request_id=new_id(),
+                session_id=new_id(),
+                prompt=prompt,
+                model=model,
+                workspace=workspace,
+            )
+        )
+        async for event in events:
+            match event:
+                case PermissionRequested():
+                    decision = (
+                        PermissionDecision.ALLOW_ONCE
+                        if event.call.name in allowed
+                        else PermissionDecision.DENY
+                    )
+                    engine.runtime.send(
+                        ResolvePermission(
+                            task_id=event.task_id,
+                            permission_request_id=event.permission_request_id,
+                            decision=decision,
+                        )
+                    )
+                case TaskCompleted():
+                    return event.text
+                case TaskFailed():
+                    terminal.error(event.message)
+                    return None
+                case TaskCancelled():
+                    return None
+                case _:
+                    _report(event, terminal)
+    return None
+
+
+def _report(event: AgentEvent, terminal: Terminal) -> None:
+    match event:
+        case ToolCallRequested():
+            terminal.say(f"● {summarize(event.call)}")
+        case ToolExecutionFinished() if event.result.error:
+            terminal.say(event.result.error, "yellow", indent=2)
+        case ModelCallFailed() if event.will_retry:
+            terminal.say("The model's answer was unusable. Trying again…", "yellow")
+        case ContextShortened():
+            terminal.say("The task is getting long, so Derrick summarized the start.", "dim")
+        case _:
+            pass
