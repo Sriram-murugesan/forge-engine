@@ -123,6 +123,13 @@ class SandboxSettings(Contract):
     """Directories of programs that commands may use, besides the system's and well-known tools."""
 
 
+class CheckpointSettings(Contract):
+    """Commands in a project bigger than this can't be undone, so always need permission."""
+
+    max_megabytes: int = Field(default=500, gt=0)
+    max_files: int = Field(default=50_000, gt=0)
+
+
 def _default_providers() -> dict[str, Any]:
     return {
         "ollama": OllamaSettings(),
@@ -139,6 +146,7 @@ class Config(Contract):
     permissions: dict[Permission, PermissionRule] = Field(default_factory=_default_permissions)
     """Added to the defaults: reading files is allowed, and anything else asks."""
     sandbox: SandboxSettings = SandboxSettings()
+    checkpoints: CheckpointSettings = CheckpointSettings()
 
     @model_validator(mode="after")
     def _keep_default_permissions(self) -> Self:

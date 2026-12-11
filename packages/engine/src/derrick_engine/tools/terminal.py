@@ -20,12 +20,15 @@ class RunCommand(Tool[RunCommandArguments]):
         "workspace can be changed, and .git is read-only. Files that hold secrets, such as .env, "
         "look empty. Memory is limited, and it has two minutes to finish."
     )
-    permissions = frozenset({Permission.PROCESS_EXECUTE})
+    permissions = frozenset({Permission.PROCESS_EXECUTE, Permission.FILESYSTEM_DESTROY})
     timeout_seconds = 120
     arguments_type = RunCommandArguments
 
     def __init__(self, sandbox: Sandbox) -> None:
         self._sandbox = sandbox
+
+    def subject(self, arguments: RunCommandArguments) -> str:
+        return arguments.command
 
     async def run(self, arguments: RunCommandArguments, context: ToolContext) -> ToolOutput:
         workspace = context.require_workspace()

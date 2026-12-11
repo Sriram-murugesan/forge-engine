@@ -29,7 +29,7 @@ from derrick_engine.contracts import (
     ToolExecutionStarted,
     new_id,
 )
-from derrick_engine.host import Engine
+from derrick_engine.host import Engine, UndoError
 from derrick_engine.instructions import (
     WORKSPACE_FILE,
     InstructionError,
@@ -47,12 +47,14 @@ from derrick_cli.models import UsageError, parse_model
 from derrick_cli.permission import ask_permission, summarize
 from derrick_cli.terminal import Terminal, no_echo
 from derrick_cli.text import clean
+from derrick_cli.undo import undo
 
 COMMANDS = {
     "/help": "show what you can do",
     "/model": "change the model",
     "/new": "start a new conversation",
     "/resume": "go back to an earlier conversation",
+    "/undo": "undo Derrick's last change to your files",
     "/remember": "remember something about this project",
     "/memory": "see what Derrick remembers, and remove things",
     "/exit": "leave",
@@ -66,6 +68,11 @@ _HELP = [
     ("Alt+Enter", "start a new line"),
 ]
 _OUTPUT_LINES = 8
+# Otherwise the model would think that its change was still there.
+_UNDONE = (
+    "[I used /undo, which put some files back as they were before your changes. "
+    "Read files again before relying on what is in them.]"
+)
 
 
 class Chat:
@@ -85,6 +92,7 @@ class Chat:
         self._session_id = session_id or new_id()
         self._task_id: str | None = None
         self._declined: set[str] = set()
+        self._undone = False
         self._tokens = 0
         self._answer_text = MarkdownStream()
         self._input = InputBox(COMMANDS, self._status)
@@ -146,6 +154,8 @@ class Chat:
                 await self._change_model(argument.strip())
             case "/resume":
                 await self._resume()
+            case "/undo":
+                await self._undo()
             case "/remember":
                 await self._remember(argument.strip())
             case "/memory":
@@ -211,6 +221,18 @@ class Chat:
         title = next(session.title for session in sessions if session.id == chosen)
         self._terminal.say(f"Continuing: {title}", "dim")
 
+    async def _undo(self) -> None:
+        if self._workspace is None:
+            self._terminal.say("There is nothing to undo, because there is no project.", "dim")
+            return
+        try:
+            if await undo(self._engine, self._terminal, self._workspace, self._session_id):
+                self._undone = True
+        except (KeyboardInterrupt, EOFError):
+            self._terminal.say("Nothing was changed.", "dim")
+        except UndoError as exc:
+            self._terminal.error(f"can't undo: {exc}")
+
     async def _remember(self, text: str) -> None:
         if self._workspace is None:
             self._terminal.say("There is no project to remember things about.", "yellow")
@@ -255,7 +277,7 @@ class Chat:
                     StartTask(
                         request_id=new_id(),
                         session_id=self._session_id,
-                        prompt=text,
+                        prompt=f"{_UNDONE}\n\n{text}" if self._undone else text,
                         model=self._model,
                         workspace=self._workspace,
                     )
@@ -263,6 +285,7 @@ class Chat:
             except CommandError as exc:
                 self._terminal.error(str(exc))
                 return
+            self._undone = False
             self._terminal.start_activity("Thinking")
             try:
                 async for event in events:
@@ -351,7 +374,9 @@ class Chat:
     async def _answer(self, event: PermissionRequested) -> None:
         self._terminal.stop_activity()
         try:
-            decision = await ask_permission(self._terminal, event.call, self._workspace)
+            decision = await ask_permission(
+                self._terminal, event.call, self._workspace, event.permissions
+            )
         except (KeyboardInterrupt, EOFError):
             self._cancel()
             return

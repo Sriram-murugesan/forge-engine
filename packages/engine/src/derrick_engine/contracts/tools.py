@@ -18,6 +18,10 @@ class Permission(StrEnum):
 
     FILESYSTEM_READ = "filesystem.read"
     FILESYSTEM_WRITE = "filesystem.write"
+    FILESYSTEM_DESTROY = "filesystem.destroy"
+    """Change or delete any file in the workspace, without saying which."""
+    FILESYSTEM_IRREVERSIBLE = "filesystem.irreversible"
+    """Change files in a way that Derrick can't undo. Added to a call, not stated by a tool."""
     PROCESS_EXECUTE = "process.execute"
     NETWORK_ACCESS = "network.access"
     BROWSER_READ = "browser.read"

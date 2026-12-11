@@ -85,6 +85,19 @@ compression, memory, and `derrick run`.
 - Tasks longer than the context window keep going.
 - Edits are shown as diffs before approval.
 
+## 6.1. Checkpoints and undo (built)
+
+**Scope:** saving files before they change, `/undo`, and not letting blanket approval cover commands.
+
+**Tests:** integration tests undo real changes and commands, and try to make undoing lose work or leave
+the workspace. End-to-end tests drive `/undo`.
+
+**Accepted when:**
+- Changed, deleted and created files can be put back, including after a restart.
+- Nothing runs if its checkpoint or audit record can't be saved.
+- Undoing never silently replaces work done since, and never leaves the workspace.
+- `--yes` doesn't cover commands.
+
 ## 7. Browser extension
 
 **Scope:** native host, WXT extension, side panel, page tools, TypeScript types generated from

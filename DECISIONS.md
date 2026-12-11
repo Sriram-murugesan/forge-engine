@@ -160,6 +160,22 @@ remember something, and control it from then on.
 It is for scripts, where nobody may be there. Anything that needs permission is refused unless the
 command line allowed it.
 
+## 041: Every command is treated as destructive
+Looking for `rm` misses scripts, other languages and redirection, and would give false confidence. So the
+whole workspace is saved before every command. The cost is time and disk space in large projects.
+
+## 042: Saved contents are files, not database rows
+They can be large, many are identical, and the audit log must not hold them. Naming each by its hash stores
+it once and shows if it's damaged.
+
+## 043: What can't be undone is always asked about
+Otherwise "don't ask again" in a small project would carry on silently once it had grown too big to save.
+
+## 044: `--yes` and "don't ask again" don't cover commands
+Permission to run one command isn't permission to run any. `--yes` covers edits, and "don't ask again"
+covers exactly the same command. This replaces part of 040, and makes existing scripts that rely on
+`--yes` to run commands add `--allow run_command`.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

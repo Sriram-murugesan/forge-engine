@@ -4,7 +4,12 @@ import difflib
 import json
 from pathlib import Path
 
-from derrick_engine.contracts import InvalidToolArgumentsError, PermissionDecision, ToolCall
+from derrick_engine.contracts import (
+    InvalidToolArgumentsError,
+    Permission,
+    PermissionDecision,
+    ToolCall,
+)
 from derrick_engine.sandbox import Workspace, WorkspaceError, replace_text
 from rich.panel import Panel
 from rich.text import Text
@@ -37,23 +42,40 @@ type Line = tuple[str, str]
 
 
 async def ask_permission(
-    terminal: Terminal, call: ToolCall, workspace: Path | None
+    terminal: Terminal,
+    call: ToolCall,
+    workspace: Path | None,
+    permissions: frozenset[Permission] = frozenset(),
 ) -> PermissionDecision:
     """Show exactly what would happen, and ask.
 
     Anything cut short is said to be, so that nothing can hide at the end.
     """
     title, lines = _describe(call, workspace)
-    name = _NAMES.get(call.name, call.name)
+    destructive = Permission.FILESYSTEM_DESTROY in permissions
+    irreversible = Permission.FILESYSTEM_IRREVERSIBLE in permissions
+    again = "this exact command" if destructive else name_of(call.name)
     limit = MAX_LINES
     while True:
-        _show(terminal, title, lines, limit)
+        show_lines(terminal, title, lines, limit)
+        if irreversible:
+            terminal.say(
+                "Derrick can't undo this. The project is too big to save a copy of first, or has "
+                "a file that can't be copied.",
+                "bold red",
+            )
+        elif destructive:
+            terminal.say(
+                "This could change or delete any file in the project. /undo can put files back, "
+                "but nothing else.",
+                "yellow",
+            )
         options = [
             ("y", "Yes"),
-            ("a", f"Yes, and don't ask about {name} again in this chat"),
+            ("a", f"Yes, and don't ask about {again} again in this chat"),
             ("n", "No"),
         ]
-        if call.name == "remember":
+        if call.name == "remember" or irreversible:
             del options[1]  # Derrick always asks
         if len(lines) > limit:
             options.append(("v", f"View all {len(lines)} lines first"))
@@ -65,7 +87,7 @@ async def ask_permission(
 
 def summarize(call: ToolCall) -> str:
     """One line about a call, such as Read(main.py)."""
-    name = _NAMES.get(call.name, call.name)
+    name = name_of(call.name)
     try:
         values = call.parse_arguments()
     except InvalidToolArgumentsError:
@@ -76,7 +98,11 @@ def summarize(call: ToolCall) -> str:
     return f"{name}({line[:80]}{'…' if len(line) > 80 else ''})" if line else name
 
 
-def _show(terminal: Terminal, title: str, lines: list[Line], limit: int) -> None:
+def name_of(tool: str) -> str:
+    return _NAMES.get(tool, tool)
+
+
+def show_lines(terminal: Terminal, title: str, lines: list[Line], limit: int) -> None:
     body = Text("\n").join(Text(clean(text), style) for text, style in lines[:limit])
     if len(lines) > limit:
         body.append(f"\n… {len(lines) - limit} more lines", "bold yellow")

@@ -8,6 +8,7 @@ from derrick_engine.contracts import (
     ContextShortened,
     ModelCallFailed,
     ModelRef,
+    Permission,
     PermissionDecision,
     PermissionRequested,
     ResolvePermission,
@@ -36,7 +37,8 @@ async def run_task(
 ) -> str | None:
     """Return the answer, or None if the task failed. Progress goes to the terminal.
 
-    Nobody is there to ask, so only tools in `allowed` may do what needs permission.
+    Nobody is there to ask, so only tools in `allowed` may do what needs permission, and only
+    if it can be undone.
     """
     with engine.runtime.subscribe() as events:
         engine.runtime.send(
@@ -51,11 +53,13 @@ async def run_task(
         async for event in events:
             match event:
                 case PermissionRequested():
-                    decision = (
-                        PermissionDecision.ALLOW_ONCE
-                        if event.call.name in allowed
-                        else PermissionDecision.DENY
-                    )
+                    decision = PermissionDecision.DENY
+                    if event.call.name not in allowed:
+                        terminal.say(f"To let it do this: --allow {event.call.name}", "yellow")
+                    elif Permission.FILESYSTEM_IRREVERSIBLE in event.permissions:
+                        terminal.say("Derrick couldn't undo this, so won't do it.", "yellow")
+                    else:
+                        decision = PermissionDecision.ALLOW_ONCE
                     engine.runtime.send(
                         ResolvePermission(
                             task_id=event.task_id,

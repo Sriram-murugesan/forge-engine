@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from collections.abc import Sequence
 
 from pydantic import Field
 
@@ -96,6 +97,9 @@ class WriteFile(Tool[WriteFileArguments]):
     permissions = frozenset({Permission.FILESYSTEM_WRITE})
     arguments_type = WriteFileArguments
 
+    def paths_changed(self, arguments: WriteFileArguments) -> Sequence[str]:
+        return (arguments.path,)
+
     async def run(self, arguments: WriteFileArguments, context: ToolContext) -> ToolOutput:
         workspace = context.require_workspace()
         _check_no_placeholder(arguments.content)
@@ -123,6 +127,9 @@ class EditFile(Tool[EditFileArguments]):
     description = "Change part of a text file in the workspace. Read the file first."
     permissions = frozenset({Permission.FILESYSTEM_WRITE})
     arguments_type = EditFileArguments
+
+    def paths_changed(self, arguments: EditFileArguments) -> Sequence[str]:
+        return (arguments.path,)
 
     async def run(self, arguments: EditFileArguments, context: ToolContext) -> ToolOutput:
         workspace = context.require_workspace()

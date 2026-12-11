@@ -41,7 +41,8 @@ Each is a package in `derrick_engine`.
 | `memory` | Long-lived facts about a workspace | Conversation history |
 | `tools` | Registry: which tools exist | Running them |
 | `permissions` | Deciding whether a call is allowed, asking if needed | Enforcing the decision |
-| `execution` | The only path that runs tools; enforces permissions and timeouts | Deciding policy |
+| `execution` | The only path that runs tools; enforces permissions and timeouts; undoing | Deciding policy |
+| `checkpoints` | Saving files before they change | Deciding when, or putting them back |
 | `sandbox` | Confining files and commands to the workspace | Deciding what may run |
 | `storage` | The database and audit log | What the data means |
 | `host` | Putting the engine together for an interface | Anything else |
@@ -72,8 +73,9 @@ native host, stdout carries the protocol. Ruff enforces that.
    1. finds the tool and checks the arguments against its schema;
    2. asks `permissions`. If the answer is "ask", it emits `PermissionRequested` and waits
       for `ResolvePermission`;
-   3. runs the tool with a timeout, sandboxed if it executes code;
-   4. returns an `ExecutionResult`, whatever happened.
+   3. saves the files the tool could change;
+   4. runs the tool with a timeout, sandboxed if it executes code;
+   5. returns an `ExecutionResult`, whatever happened.
 5. Results go back to the model and the loop continues, until the task finishes, reaches
    its limit or is cancelled.
 
@@ -146,14 +148,15 @@ agent.
 | `list_files`, `find_files`, `read_file` | `filesystem.read` | Allowed, in the workspace |
 | `search_files`, `git` | `filesystem.read` | Allowed. Only exist if the sandbox works |
 | `edit_file`, `write_file` | `filesystem.write` | Asks, showing the difference |
-| `run_command` | `process.execute` | Asks. Only exists if the sandbox works |
+| `run_command` | `process.execute`, `filesystem.destroy` | Asks. Only exists if the sandbox works |
 | `remember` | `memory.write` | Always asks, whatever the config says |
 
 `search_files` and `git` run programs without asking, so they get a stricter sandbox in which even the
 workspace is read-only. A repository's own Git settings can make Git run anything.
 
 For each call, `execution` checks the arguments, gets a decision from `permissions`, records it in
-the audit log, and only then runs the tool. If it can't be recorded, it doesn't run.
+the audit log, saves any files that could change, and only then runs the tool. If it can't be recorded,
+or the files can't be saved, it doesn't run.
 
 ### How permission is decided
 
@@ -161,9 +164,62 @@ the audit log, and only then runs the tool. If it can't be recorded, it doesn't 
    Config can't change this.
 2. The user's config says allow, ask or deny. If a tool needs several permissions, the strictest
    rule wins.
-3. "Allow for session" covers the same tool with the same permissions, with any arguments.
+3. "Allow for session" covers the same tool with the same permissions, with any arguments. If the tool
+   needs `filesystem.destroy`, it covers only exactly the same arguments.
 4. A refused call isn't asked about again during the task. After three refusals, nor is anything
    else from that tool.
+5. A call that couldn't be undone also needs `filesystem.irreversible`. That is always asked about,
+   whatever the config or earlier answers say. `derrick run`, which can't ask, refuses.
+
+`derrick run --yes` covers tools that change files, but none that run commands. Those must be named, with
+`--allow run_command`.
+
+### Checkpoints and undo
+
+A checkpoint is made before each call that could change files:
+
+| Call | What is saved | What changed |
+|---|---|---|
+| `edit_file`, `write_file` | That file, and which of its directories didn't exist | Compared afterwards |
+| `run_command` | The whole workspace | Compared afterwards |
+
+Derrick doesn't try to tell which commands are dangerous. `rm` can be spelled in endless ways, or hidden
+in a script, so every command is treated as if it could delete everything. Most take little time to save,
+because files that look unchanged since last time (by size, times and inode) aren't read again.
+
+If a workspace is over the limits in `checkpoints` in the config, or has files that can't be read or
+copied, a command there couldn't be undone, so needs `filesystem.irreversible`.
+
+**Storage.** Which files, whether they existed, and what became of them are in the database, with the ID
+of the operation's audit log entry. Their contents are in `~/.local/share/derrick/checkpoints`, named by
+hash, and only the user can read them. They aren't in the database, because they can be large and
+because the audit log shouldn't hold them. The newest 50 checkpoints of each workspace are kept.
+Contents no longer needed are removed after a day.
+
+**Undoing** is done by `execution`, when an interface asks. It isn't a tool, so a model can't. It:
+
+1. finds the workspace's latest checkpoint that would change something, from any conversation;
+2. compares each file with how the operation left it. Any difference is a conflict;
+3. shows the user, who decides. Conflicts are left alone unless the user agrees to lose the later change;
+4. records the decision in the audit log. If that fails, it stops;
+5. checks each file again, then changes it. Files are replaced in one step, from a copy whose hash has
+   been checked, so a failure leaves the original. It carries on after failures, and reports them.
+   Undoing again tries those again.
+
+It never follows links, so can't reach outside the workspace. It never touches `.git`, `DERRICK.md` or
+files that hold secrets, which are never copied either.
+
+If Derrick is killed during an operation, it can't tell that operation's changes from anyone else's.
+Undoing then treats all of them as conflicts.
+
+What undoing does **not** do:
+
+- Make commands safe. It can't undo anything but changes to files in the workspace.
+- Tell who changed a file. A file the user edits while a command runs counts as changed by the command.
+- Put back owners, modification times or extended attributes. Permissions are put back.
+- Undo `.git`, or files that hold secrets, if a command moved the directory they are in.
+- Coordinate with other Derrick processes working in the same directory at the same time.
+- Hide secrets that Derrick doesn't recognize. Checkpoints copy those, like any file.
 
 ### Audit log
 
@@ -236,7 +292,7 @@ their JSON Schema.
 | Threat | Defense |
 |---|---|
 | **Prompt injection:** content tells the model to do harm | Untrusted content never enters the system message. This does not stop injection, so permissions and the sandbox must hold even if the model is fully compromised. In a live test, `gpt-oss-20b` obeyed an instruction in a file and tried to delete another one |
-| **Dangerous commands** | Permission check, then sandbox. No sandbox, no terminal tools |
+| **Dangerous commands** | Permission check for each different command, then a checkpoint, then the sandbox. No sandbox, no terminal tools |
 | **Web page reaches the terminal** through the extension | The host limits browser tasks to browser-safe tools, whatever the client asks for |
 | **Escaping the workspace** by `..` or symlinks | Resolve and check the real path, then open it without following links |
 | **Stealing secrets** | The sandbox sees no API keys, and nothing in the home directory but development tools. Files that usually hold secrets can't be read, and well-known kinds of key are removed from what tools return. Secrets are kept out of logs, errors and events. Keys are only sent over HTTPS or to this machine |
@@ -245,7 +301,7 @@ their JSON Schema.
 | **Other extensions** contacting the host | The native host manifest allows only Derrick's extension ID |
 | **Runaway tasks** | Iteration limits, timeouts and cancellation. Commands have limited memory, CPU, processes and disk |
 | **Disguised requests:** control codes or hidden characters in what a model wants to do | The CLI shows them as visible codes, and says when anything is cut short. What was typed before a question appeared doesn't answer it |
-| **Approval fatigue** | Requests show the exact action. "Allow for session" covers only that tool and permission |
+| **Approval fatigue** | Requests show the exact action. "Allow for session" covers only that tool and permission, and only one exact command |
 
 ### Sandbox
 

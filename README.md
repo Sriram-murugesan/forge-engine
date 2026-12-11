@@ -26,7 +26,7 @@ Then, in a project's folder, run `derrick`.
 | `derrick` or `derrick chat` | Start a conversation |
 | `derrick --continue` | Continue this project's latest conversation |
 | `derrick --resume ID` | Continue any conversation |
-| `derrick run "fix the tests" --yes` | Do one task without asking, for scripts |
+| `derrick run "fix the typo" --yes` | Do one task without asking, for scripts |
 | `derrick sessions list` | See saved conversations |
 | `derrick models list` | See the models you can use |
 | `derrick models use PROVIDER/MODEL` | Choose a model |
@@ -37,7 +37,12 @@ Then, in a project's folder, run `derrick`.
 Derrick asks before it changes files or runs commands. Press Ctrl+C to stop it,
 or type `/` to see what else you can do, such as changing the model.
 
-Without `--yes`, `derrick run` can only read. In a chat, `/remember we use tabs` makes Derrick remember
+Changed your mind? In a chat, `/undo` puts files back as they were before Derrick's last change or
+command. It asks first, and won't replace work you've done since unless you say so. It only undoes
+changes to files in the project: not, for example, what a command did to a database elsewhere.
+
+Without options, `derrick run` can only read. `--yes` lets it change files. Commands can delete anything
+in the project, so they need `--allow run_command` as well. In a chat, `/remember we use tabs` makes Derrick remember
 something about a project, and `/memory` shows what it remembers. For how well different models do, see
 [benchmarks](benchmarks/README.md).
 

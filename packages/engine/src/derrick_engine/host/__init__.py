@@ -1,5 +1,14 @@
 """Puts the engine's parts together for an interface."""
 
+from derrick_engine.execution import UndoAction, UndoError, UndoFile, UndoPlan, UndoResult
 from derrick_engine.host.engine import Engine, open_engine
 
-__all__ = ["Engine", "open_engine"]
+__all__ = [
+    "Engine",
+    "UndoAction",
+    "UndoError",
+    "UndoFile",
+    "UndoPlan",
+    "UndoResult",
+    "open_engine",
+]

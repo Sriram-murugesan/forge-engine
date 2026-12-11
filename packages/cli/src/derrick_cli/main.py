@@ -20,7 +20,7 @@ from derrick_engine.config import (
     load_config,
     set_default_model,
 )
-from derrick_engine.contracts import ProviderError, TaskOrigin
+from derrick_engine.contracts import Permission, ProviderError, TaskOrigin
 from derrick_engine.host import open_engine
 from derrick_engine.instructions import (
     WORKSPACE_FILE,
@@ -58,6 +58,8 @@ app.add_typer(tools_app, name="tools")
 app.add_typer(sessions_app, name="sessions")
 
 terminal = Terminal()
+
+_DESTRUCTIVE = frozenset({Permission.FILESYSTEM_DESTROY, Permission.PROCESS_EXECUTE})
 
 ModelOption = Annotated[
     str | None, typer.Option("--model", "-m", help="Use this provider/model, just this time.")
@@ -144,7 +146,8 @@ def run(
         typer.Option(help="Let Derrick use a tool that needs permission. Can be repeated."),
     ] = None,
     yes: Annotated[
-        bool, typer.Option("--yes", "-y", help="Let it change files and run commands.")
+        bool,
+        typer.Option("--yes", "-y", help="Let it change files. Commands need --allow run_command."),
     ] = False,
 ) -> None:
     """Do one task, without asking anything. For scripts.
@@ -174,6 +177,12 @@ async def _run_once(
         names = {tool.name for tool, _ in engine.tools} - {"remember"}
         if unknown := set(allow) - names:
             raise UsageError(f"--allow can't be {min(unknown)!r}. Try: {', '.join(sorted(names))}")
+        allowed = set(allow)
+        if yes:
+            # A command could delete anything, so has to be allowed by name.
+            allowed |= names - {
+                tool.name for tool, _ in engine.tools if tool.permissions & _DESTRUCTIVE
+            }
         if workspace is None:
             progress.say("This directory is too broad or private to work in.", "yellow")
         elif _has_unapproved_instructions(engine.approvals.is_approved, workspace):
@@ -186,7 +195,7 @@ async def _run_once(
             prompt=prompt,
             model=chosen,
             workspace=workspace,
-            allowed=names if yes else set(allow),
+            allowed=allowed,
         )
     if answer is None:
         raise typer.Exit(1)

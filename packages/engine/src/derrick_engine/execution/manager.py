@@ -3,18 +3,20 @@
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from time import monotonic
 from typing import Any
 
 from pydantic import ValidationError
 
+from derrick_engine.checkpoints import Checkpoint, CheckpointError, Checkpoints
 from derrick_engine.config import PermissionRule
 from derrick_engine.contracts import (
     AgentTask,
     ExecutionResult,
     ExecutionStatus,
     InvalidToolArgumentsError,
+    Permission,
     ToolCall,
     ToolCallContext,
     ToolDefinition,
@@ -42,6 +44,8 @@ from derrick_engine.tools import (
 
 logger = logging.getLogger(__name__)
 
+MAX_SUBJECT = 200
+
 
 def create_tools(sandbox: Sandbox | None, memory: MemoryStore | None = None) -> ToolRegistry:
     """The built-in tools. Without a sandbox, none that run programs."""
@@ -58,15 +62,23 @@ class ExecutionManager:
     """Implements `ToolExecutor`.
 
     For each call: find the tool, check the arguments, get permission, record the
-    decision, and only then run it. If the decision can't be recorded, it doesn't run.
+    decision, save the files it could change, and only then run it. If the decision can't
+    be recorded, or the files saved, it doesn't run.
     """
 
     def __init__(
-        self, *, registry: ToolRegistry, permissions: PermissionManager, audit: AuditLog
+        self,
+        *,
+        registry: ToolRegistry,
+        permissions: PermissionManager,
+        audit: AuditLog,
+        checkpoints: Checkpoints | None = None,
     ) -> None:
+        """Without `checkpoints`, nothing can be undone, so the user is always asked."""
         self._registry = registry
         self._permissions = permissions
         self._audit = audit
+        self._checkpoints = checkpoints
 
     def definitions(self, task: AgentTask) -> Sequence[ToolDefinition]:
         return tuple(
@@ -114,7 +126,8 @@ class ExecutionManager:
             await self._record(task, call, AuditDecision.INVALID, DecidedBy.RULE, error)
             return result(ExecutionStatus.ERROR, error=error)
 
-        definition = tool.definition
+        paths = tool.paths_changed(arguments)
+        definition = await self._check_undoable(task, tool.definition, workspace, paths)
         answer = await self._permissions.authorize(
             task, definition, json.dumps(values, sort_keys=True), context.request_permission
         )
@@ -125,20 +138,87 @@ class ExecutionManager:
 
         context.started()
         try:
-            outcome = result(
-                **await self._run(
-                    tool,
-                    arguments,
-                    ToolContext(workspace, lambda text: context.progress(remove_secrets(text))),
-                    definition,
-                )
+            run = self._run(
+                tool,
+                arguments,
+                ToolContext(workspace, lambda text: context.progress(remove_secrets(text))),
+                definition,
             )
+            if (
+                self._checkpoints is None
+                or workspace is None
+                or paths == ()
+                or Permission.FILESYSTEM_IRREVERSIBLE in definition.permissions
+            ):
+                outcome = result(**await run)
+            else:
+                checkpoint = Checkpoint(
+                    operation_id=entry_id,
+                    task_id=task.id,
+                    session_id=task.session_id,
+                    workspace=workspace.root,
+                    tool=tool.name,
+                    subject=remove_secrets(tool.subject(arguments))[:MAX_SUBJECT],
+                    whole=paths is None,
+                )
+                outcome = result(
+                    **await self._run_undoably(run, self._checkpoints, checkpoint, workspace, paths)
+                )
         except asyncio.CancelledError:
             outcome = result(ExecutionStatus.CANCELLED, error="the task was stopped")
             await self._audit.record_result(entry_id, outcome)
             raise
         await self._audit.record_result(entry_id, outcome)
         return outcome
+
+    async def _check_undoable(
+        self,
+        task: AgentTask,
+        definition: ToolDefinition,
+        workspace: Workspace | None,
+        paths: Sequence[str] | None,
+    ) -> ToolDefinition:
+        """If a call couldn't be undone, it needs another permission."""
+        if workspace is None or paths == ():
+            return definition
+        if self._permissions.rule(task, definition) is PermissionRule.DENY:
+            return definition  # it won't run anyway
+        if self._checkpoints is not None:
+            problem = await self._checkpoints.problem(workspace, paths)
+            if problem is None:
+                return definition
+            logger.warning("%s can't be undone: %s", definition.name, problem)
+        needed = definition.permissions | {Permission.FILESYSTEM_IRREVERSIBLE}
+        return definition.model_copy(update={"permissions": needed})
+
+    async def _run_undoably(
+        self,
+        run: Coroutine[Any, Any, dict[str, Any]],
+        checkpoints: Checkpoints,
+        checkpoint: Checkpoint,
+        workspace: Workspace,
+        paths: Sequence[str] | None,
+    ) -> dict[str, Any]:
+        try:
+            async with checkpoints.lock(workspace):
+                try:
+                    await checkpoints.begin(checkpoint, workspace, paths)
+                except WorkspaceError as exc:
+                    return {"status": ExecutionStatus.ERROR, "error": str(exc)}
+                except CheckpointError as exc:
+                    error = f"not run, because it couldn't be undone: {exc}"
+                    return {"status": ExecutionStatus.ERROR, "error": error}
+                interrupted = True
+                try:
+                    outcome = await run
+                    interrupted = outcome["status"] is ExecutionStatus.TIMED_OUT
+                    return outcome
+                finally:
+                    await _finish(
+                        checkpoints.finish(checkpoint, workspace, interrupted=interrupted)
+                    )
+        finally:
+            run.close()  # in case it never started
 
     async def _run(
         self, tool: Tool[Any], arguments: Any, context: ToolContext, definition: ToolDefinition
@@ -182,6 +262,16 @@ class ExecutionManager:
         )
         await self._audit.record_decision(entry)
         return entry.id
+
+
+async def _finish(work: Coroutine[Any, Any, None]) -> None:
+    """Wait for something that must finish, even if the task is cancelled."""
+    task = asyncio.create_task(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait([task])
+        raise
 
 
 async def _open(task: AgentTask) -> Workspace | None:

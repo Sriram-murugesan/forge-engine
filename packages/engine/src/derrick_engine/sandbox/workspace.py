@@ -72,11 +72,7 @@ class Workspace:
 
         The file is replaced in one step, so it is never left half-written.
         """
-        relative = self._locate(path)
-        _check_not_secret(path, relative)
-        protected = PROTECTED_NAMES.intersection(part.casefold() for part in relative.parts)
-        if protected or relative in PROTECTED_PATHS:
-            raise WorkspaceError(f"{path} is protected from changes")
+        relative = self.check_writable(path)
         with self._errors(path), self._parent(relative, create=True) as (parent, name):
             mode = 0o666  # less the user's umask
             existing = None
@@ -97,6 +93,15 @@ class Workspace:
                 with suppress(FileNotFoundError):
                     os.unlink(temporary, dir_fd=parent)
                 raise
+
+    def check_writable(self, path: str) -> Path:
+        """Return the real path of a file that may be changed, relative to the workspace."""
+        relative = self._locate(path)
+        _check_not_secret(path, relative)
+        protected = PROTECTED_NAMES.intersection(part.casefold() for part in relative.parts)
+        if protected or relative in PROTECTED_PATHS:
+            raise WorkspaceError(f"{path} is protected from changes")
+        return relative
 
     def find(self, pattern: str, limit: int) -> list[str]:
         """Find files whose name or path matches a pattern such as *.py or src/**/test_*."""

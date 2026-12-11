@@ -2,9 +2,10 @@ from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from derrick_engine.checkpoints import Checkpoints
 from derrick_engine.config import Config, PermissionRule, load_api_keys
 from derrick_engine.contracts import ModelCapabilities, ModelRef, TaskOrigin, ToolDefinition
-from derrick_engine.execution import ExecutionManager, create_tools
+from derrick_engine.execution import ExecutionManager, Undo, create_tools
 from derrick_engine.instructions import InstructionApprovals
 from derrick_engine.memory import MemoryStore
 from derrick_engine.permissions import PermissionManager
@@ -28,6 +29,7 @@ class Engine:
     sessions: SessionStore
     approvals: InstructionApprovals
     memory: MemoryStore
+    undo: Undo
     sandbox: Sandbox | None
     """None if commands can't run here."""
     _models: ModelRouter
@@ -65,8 +67,10 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
         sessions = SessionStore(database, origin)
         memory = MemoryStore(database)
         tools = create_tools(sandbox, memory)
+        audit = AuditLog(database)
+        checkpoints = Checkpoints(database, config.checkpoints)
         executor = ExecutionManager(
-            registry=tools, permissions=permissions, audit=AuditLog(database)
+            registry=tools, permissions=permissions, audit=audit, checkpoints=checkpoints
         )
         async with AgentRuntime(
             models=models,
@@ -82,6 +86,9 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
                 sessions=sessions,
                 approvals=approvals,
                 memory=memory,
+                undo=Undo(
+                    checkpoints=checkpoints, permissions=permissions, audit=audit, origin=origin
+                ),
                 sandbox=sandbox,
                 _models=models,
                 _tools=tools,

@@ -8,7 +8,7 @@ import shutil
 from asyncio.subprocess import DEVNULL, PIPE, STDOUT, Process
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +17,7 @@ from typing import Self
 from derrick_engine.sandbox.limits import Limits
 from derrick_engine.sandbox.programs import Programs, find_programs
 from derrick_engine.sandbox.secrets import is_secret_directory, is_secret_file
+from derrick_engine.sandbox.tree import Identity
 from derrick_engine.sandbox.workspace import (
     PROTECTED_NAMES,
     PROTECTED_PATHS,
@@ -264,6 +265,20 @@ def _scan(root: Path) -> _Found:
     if len(files) + len(directories) + len(protected) > _MAX_HIDDEN:
         raise WorkspaceError("the workspace has too many files that hold secrets to hide them all")
     return _Found(protected, sorted(files), sorted(directories))
+
+
+def find_hidden(workspace: Workspace) -> frozenset[Identity]:
+    """What commands can't change: secrets, and what could run outside the sandbox.
+
+    Identified by device and inode, so that they're recognized if a directory is renamed.
+    """
+    found = _scan(workspace.root)
+    hidden: set[Identity] = set()
+    for path in (*found.protected, *found.secret_files, *found.secret_directories):
+        with suppress(FileNotFoundError):
+            info = path.lstat()
+            hidden.add((info.st_dev, info.st_ino))
+    return frozenset(hidden)
 
 
 def _is_real(path: Path) -> bool:

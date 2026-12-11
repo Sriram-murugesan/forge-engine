@@ -1,7 +1,7 @@
 """The interface that every tool implements."""
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -9,6 +9,14 @@ from pydantic import BaseModel, ConfigDict
 
 from derrick_engine.contracts import Permission, ToolDefinition
 from derrick_engine.sandbox import Workspace
+
+_CHANGES_FILES = frozenset(
+    {
+        Permission.FILESYSTEM_WRITE,
+        Permission.FILESYSTEM_DESTROY,
+        Permission.PROCESS_EXECUTE,
+    }
+)
 
 
 class ToolError(Exception):
@@ -61,6 +69,17 @@ class Tool[A: Arguments](ABC):
             permissions=self.permissions,
             timeout_seconds=self.timeout_seconds,
         )
+
+    def paths_changed(self, arguments: A) -> Sequence[str] | None:
+        """The files a call would change, or None if it could change anything.
+
+        They are saved first, so that the user can undo it.
+        """
+        return None if self.permissions & _CHANGES_FILES else ()
+
+    def subject(self, arguments: A) -> str:
+        """What a call is about, to remind the user what they are undoing."""
+        return ", ".join(self.paths_changed(arguments) or ())
 
     @abstractmethod
     async def run(self, arguments: A, context: ToolContext) -> ToolOutput:

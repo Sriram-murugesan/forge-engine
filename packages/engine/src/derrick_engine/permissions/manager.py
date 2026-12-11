@@ -16,10 +16,18 @@ from derrick_engine.contracts import (
 # After this many refusals, a tool is off for the rest of the task.
 MAX_REFUSALS = 3
 
-_FILES = frozenset({Permission.FILESYSTEM_READ, Permission.FILESYSTEM_WRITE})
+_FILES = frozenset(
+    {
+        Permission.FILESYSTEM_READ,
+        Permission.FILESYSTEM_WRITE,
+        Permission.FILESYSTEM_DESTROY,
+        Permission.FILESYSTEM_IRREVERSIBLE,
+    }
+)
 _NEEDS_WORKSPACE = _FILES | {Permission.PROCESS_EXECUTE, Permission.MEMORY_WRITE}
-# Memories are obeyed, so the user must approve the text of each one.
-_ALWAYS_ASK = frozenset({Permission.MEMORY_WRITE})
+# Memories are obeyed, so the user must approve the text of each one. What can't be undone
+# must be approved each time too.
+_ALWAYS_ASK = frozenset({Permission.MEMORY_WRITE, Permission.FILESYSTEM_IRREVERSIBLE})
 # A web page can influence a browser task, so it must never reach the user's machine.
 _NEVER_FOR_BROWSER = _NEEDS_WORKSPACE
 
@@ -51,7 +59,7 @@ class _Refusals:
 class PermissionManager:
     def __init__(self, rules: Mapping[Permission, PermissionRule]) -> None:
         self._rules = rules
-        self._grants: set[tuple[str, str, frozenset[Permission]]] = set()
+        self._grants: set[tuple[str, str, frozenset[Permission], str]] = set()
         self._refusals: dict[str, _Refusals] = {}  # by session, for its latest task
 
     def rule(self, task: AgentTask, tool: ToolDefinition) -> PermissionRule:
@@ -63,9 +71,12 @@ class PermissionManager:
             return PermissionRule.DENY
         return self.configured_rule(tool)
 
+    def permission_rule(self, permission: Permission) -> PermissionRule:
+        return self._rules.get(permission, PermissionRule.ASK)
+
     def configured_rule(self, tool: ToolDefinition) -> PermissionRule:
         """What the user's config says, leaving aside any particular task."""
-        rules = {self._rules.get(permission, PermissionRule.ASK) for permission in tool.permissions}
+        rules = {self.permission_rule(permission) for permission in tool.permissions}
         for rule in (PermissionRule.DENY, PermissionRule.ASK):
             if rule in rules:
                 return rule
@@ -86,7 +97,9 @@ class PermissionManager:
                     False, DecidedBy.RULE, f"this task is not allowed to use {tool.name}"
                 )
 
-        grant = (task.session_id, tool.name, tool.permissions)
+        # Approving one destructive call says nothing about the next.
+        exact = arguments if Permission.FILESYSTEM_DESTROY in tool.permissions else ""
+        grant = (task.session_id, tool.name, tool.permissions, exact)
         if grant in self._grants:
             return Authorization(True, DecidedBy.EARLIER_ANSWER)
 
