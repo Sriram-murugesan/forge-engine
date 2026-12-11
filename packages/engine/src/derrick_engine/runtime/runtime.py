@@ -7,7 +7,6 @@ from functools import partial
 from pathlib import Path
 from typing import Self, assert_never
 
-from derrick_engine.context import Conversation
 from derrick_engine.contracts import (
     AgentCommand,
     AgentTask,
@@ -23,6 +22,7 @@ from derrick_engine.events import EventBus, Subscription
 from derrick_engine.instructions import InstructionError
 from derrick_engine.providers import ModelRouter
 from derrick_engine.runtime.run import TaskRun, TaskStoppedError
+from derrick_engine.sessions import Session, SessionError, SessionStore
 
 logger = logging.getLogger(__name__)
 
@@ -43,24 +43,26 @@ class AgentRuntime:
         models: ModelRouter,
         tools: ToolExecutor,
         origin: TaskOrigin,
-        is_trusted: Callable[[Path], bool] = lambda workspace: False,
+        sessions: SessionStore | None = None,
+        is_approved: Callable[[Path, str], bool] = lambda workspace, text: False,
         user_directory: Path | None = None,
     ) -> None:
         """
-        `origin` is the interface this process serves. `is_trusted` says whether the user
-        has approved a workspace, so that its instructions may be followed.
+        `origin` is the interface this process serves. Without `sessions`, conversations
+        are forgotten at the end. `is_approved` says whether the user has approved the text
+        of a workspace's instructions, so that they may be followed.
         `user_directory` holds the user's own, and defaults to the config directory.
         """
         self._models = models
         self._tools = tools
         self._origin = origin
-        self._is_trusted = is_trusted
+        self._store = sessions
+        self._is_approved = is_approved
         self._user_directory = user_directory
         self._bus = EventBus()
         self._runs: dict[str, TaskRun] = {}
         self._handles: dict[str, asyncio.Task[str]] = {}
-        # Kept in memory until Milestone 5 saves them.
-        self._conversations: dict[str, Conversation] = {}
+        self._sessions: dict[str, Session] = {}
         self._closed = False
 
     async def __aenter__(self) -> Self:
@@ -76,6 +78,8 @@ class AgentRuntime:
         for handle in handles:
             handle.cancel()
         await asyncio.gather(*handles, return_exceptions=True)
+        for session in self._sessions.values():
+            await session.finish_saving()
         self._bus.close()
 
     def subscribe(self) -> Subscription:
@@ -126,24 +130,33 @@ class AgentRuntime:
             workspace=command.workspace,
             limits=command.limits,
         )
-        trusted = task.workspace if task.workspace and self._is_trusted(task.workspace) else None
-        conversation = self._conversations.setdefault(task.session_id, Conversation())
         run = TaskRun(
             task,
             models=self._models,
             tools=self._tools,
-            conversation=conversation,
             publish=self._bus.publish,
-            trusted_workspace=trusted,
+            is_approved=self._is_approved,
             user_directory=self._user_directory,
         )
         self._runs[task.id] = run
         run.begin(command.request_id)
-        handle = asyncio.create_task(run.execute(), name=f"derrick-{task.id}")
+        handle = asyncio.create_task(self._carry_out(run), name=f"derrick-{task.id}")
         self._handles[task.id] = handle
         # A callback, so that a task always gets a final event, even if it is cancelled
         # before its first step.
         handle.add_done_callback(partial(self._finish, run))
+
+    async def _carry_out(self, run: TaskRun) -> str:
+        session_id = run.task.session_id
+        session = self._sessions.get(session_id)
+        if session is None:
+            session = await Session.open(session_id, self._store, run.task.workspace)
+            self._sessions[session_id] = session
+        try:
+            return await run.execute(session.conversation, save=session.save)
+        finally:
+            session.conversation.end_task()
+            await session.save()
 
     def _finish(self, run: TaskRun, handle: asyncio.Task[str]) -> None:
         del self._runs[run.task.id], self._handles[run.task.id]
@@ -159,6 +172,8 @@ class AgentRuntime:
                 run.end_failed(FailureReason.PROVIDER_ERROR, str(error))
             case InstructionError() as error:
                 run.end_failed(FailureReason.INSTRUCTIONS, str(error))
+            case SessionError() as error:
+                run.end_failed(FailureReason.SESSION, str(error))
             case error:
                 logger.error("Task %s failed unexpectedly", run.task.id, exc_info=error)
                 # The exception's own message might contain anything, so isn't shown.

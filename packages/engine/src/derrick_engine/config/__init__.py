@@ -1,5 +1,6 @@
 """User settings and API keys."""
 
+from derrick_engine.config.editing import set_api_key, set_default_model
 from derrick_engine.config.loading import ConfigError, config_dir, load_api_keys, load_config
 from derrick_engine.config.settings import (
     CapabilityOverrides,
@@ -31,4 +32,6 @@ __all__ = [
     "is_loopback",
     "load_api_keys",
     "load_config",
+    "set_api_key",
+    "set_default_model",
 ]

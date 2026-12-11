@@ -6,12 +6,37 @@ Derrick will let open-weight models carry out complex tasks using tools, from a 
 a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
 (OpenRouter, Groq) without changing the agent.
 
-> **Status: early development.** Derrick can read and write files and run commands in a
-> sandbox (Milestone 4), but has no interface yet. See the [roadmap](ROADMAP.md).
+> **Status: early development.** You can chat with Derrick in a terminal (Milestone 5). It
+> can't handle large projects or long conversations well yet. See the [roadmap](ROADMAP.md).
+
+## Getting started
+
+You need [uv](https://docs.astral.sh/uv/) and, to let Derrick run commands on Linux,
+[bubblewrap](https://github.com/containers/bubblewrap). From a copy of this repository:
+
+```bash
+uv tool install --editable packages/cli
+derrick init    # choose a model
+```
+
+Then, in a project's folder, run `derrick`.
+
+| Command | |
+|---|---|
+| `derrick` or `derrick chat` | Start a conversation |
+| `derrick --continue` | Continue this project's latest conversation |
+| `derrick --resume ID` | Continue any conversation |
+| `derrick sessions list` | See saved conversations |
+| `derrick models list` | See the models you can use |
+| `derrick models use PROVIDER/MODEL` | Choose a model |
+| `derrick tools list` | See what Derrick can do, and what it asks about first |
+| `derrick config` | See your settings |
+| `derrick doctor` | Find out what's wrong |
+
+Derrick asks before it changes files or runs commands. Press Ctrl+C to stop it,
+or type `/` to see what else you can do, such as changing the model.
 
 ## Development
-
-You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync
@@ -20,15 +45,9 @@ uv run pytest
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for all the checks.
 
-To try it by hand, with a Groq API key and, on Linux, bubblewrap:
-
-```bash
-uv run python examples/try_derrick.py
-```
-
 ## Configuration
 
-Settings are optional, and live in `~/.config/derrick/`:
+`derrick init` covers the basics. Settings live in `~/.config/derrick/`:
 
 - `config.yaml`: providers and models. Start from [config.example.yaml](config.example.yaml).
 - `.env`: API keys. Start from [.env.example](.env.example).

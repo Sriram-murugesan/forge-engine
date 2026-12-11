@@ -295,8 +295,10 @@ class TestLimits:
             pytest.skip("needs systemd")
         run = self.limited(sandbox, workspace, memory_bytes=400_000_000)
         one = "python3 -c 'import time; x = bytearray(80_000_000); time.sleep(1); print(1)'"
+        assert (await run(one)).output == "1\n"
+        # Each would fit alone. How many the kernel kills, if it must kill any, varies.
         result = await run(f"{one} & " * 8 + "wait")
-        assert 0 < result.output.split().count("1") < 8
+        assert result.output.count("1") < 8
 
     async def test_killed_command_is_explained(self, sandbox: Sandbox, workspace: Path) -> None:
         run = self.limited(sandbox, workspace)

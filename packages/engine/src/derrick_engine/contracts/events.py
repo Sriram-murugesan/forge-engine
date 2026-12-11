@@ -21,6 +21,8 @@ class FailureReason(StrEnum):
     CONTENT_FILTER = "content_filter"
     INSTRUCTIONS = "instructions"
     """An instruction file could not be used."""
+    SESSION = "session"
+    """The conversation could not be loaded or saved."""
     INTERNAL_ERROR = "internal_error"
 
 

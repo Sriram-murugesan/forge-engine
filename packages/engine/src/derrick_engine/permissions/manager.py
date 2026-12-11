@@ -59,7 +59,11 @@ class PermissionManager:
             return PermissionRule.DENY
         if task.workspace is None and needed & _NEEDS_WORKSPACE:
             return PermissionRule.DENY
-        rules = {self._rules.get(permission, PermissionRule.ASK) for permission in needed}
+        return self.configured_rule(tool)
+
+    def configured_rule(self, tool: ToolDefinition) -> PermissionRule:
+        """What the user's config says, leaving aside any particular task."""
+        rules = {self._rules.get(permission, PermissionRule.ASK) for permission in tool.permissions}
         for rule in (PermissionRule.DENY, PermissionRule.ASK):
             if rule in rules:
                 return rule

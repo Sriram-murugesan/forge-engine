@@ -23,10 +23,18 @@ class Conversation:
     Providers reject a history in which a tool call has no result, or two share an ID.
     """
 
-    def __init__(self) -> None:
-        self._messages: list[Message] = []
+    def __init__(self, messages: Sequence[Message] = ()) -> None:
+        """`messages` are from earlier. They may stop partway, if Derrick was killed."""
+        self._messages: list[Message] = list(messages)
         self._call_ids: set[str] = set()
         self._unanswered: list[str] = []
+        for message in messages:
+            if isinstance(message, AssistantMessage):
+                self._unanswered = [call.id for call in message.tool_calls]
+                self._call_ids.update(self._unanswered)
+            elif isinstance(message, ToolMessage) and message.tool_call_id in self._unanswered:
+                self._unanswered.remove(message.tool_call_id)
+        self.end_task()
 
     @property
     def messages(self) -> Sequence[Message]:
