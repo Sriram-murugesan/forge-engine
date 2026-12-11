@@ -3,7 +3,7 @@ name = "derrick-workspace"
 version = "0.0.0"
 description = "Development workspace for Derrick (not published)"
 requires-python = ">=3.12"
-dependencies = ["derrick-engine"]
+dependencies = ["derrick-cli", "derrick-engine"]
 
 [dependency-groups]
 dev = [
@@ -17,9 +17,10 @@ dev = [
 package = false
 
 [tool.uv.workspace]
-members = ["packages/engine"]
+members = ["packages/cli", "packages/engine"]
 
 [tool.uv.sources]
+derrick-cli = { workspace = true }
 derrick-engine = { workspace = true }
 
 [tool.pytest.ini_options]
@@ -41,12 +42,11 @@ select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PTH", "RUF", "S", "SIM", "T20
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105"] # tests use assert, and fake secrets
-"examples/**" = ["T201"] # they are for people to run
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["packages/engine/src", "tests", "examples"]
-mypy_path = ["packages/engine/src"]
+files = ["packages/cli/src", "packages/engine/src", "tests"]
+mypy_path = ["packages/cli/src", "packages/engine/src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]

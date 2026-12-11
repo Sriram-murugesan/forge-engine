@@ -1,0 +1,175 @@
+"""Everything except chatting."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tests.e2e.conftest import CHAT, Start, says
+from tests.integration.fake_server import FakeServer, Reply
+
+
+def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+    code = "from derrick_cli.main import main; main()"
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code, *arguments], capture_output=True, text=True, timeout=30
+    )
+
+
+@pytest.mark.usefixtures("settings")
+class TestModels:
+    def test_list(self) -> None:
+        result = run("models", "list", "fake")
+        assert result.returncode == 0
+        assert "fake/m (default)" in result.stdout
+        assert "fake/other" in result.stdout
+
+    def test_search(self) -> None:
+        assert "fake/m" not in run("models", "list", "fake", "--search", "OTH").stdout
+
+    def test_one_broken_provider_does_not_matter(self) -> None:
+        result = run("models", "list")  # no API keys for the others
+        assert result.returncode == 0
+        assert "fake/m" in result.stdout
+
+    def test_use(self, settings: Path) -> None:
+        assert run("models", "use", "fake/vendor/other").returncode == 0
+        saved = yaml.safe_load(settings.read_text())
+        assert saved["default_model"] == {"provider": "fake", "model": "vendor/other"}
+        assert "fake" in saved["providers"]
+
+    @pytest.mark.parametrize("model", ["m", "nope/m", "fake/", "/m"])
+    def test_use_something_impossible(self, settings: Path, model: str) -> None:
+        before = settings.read_text()
+        result = run("models", "use", model)
+        assert result.returncode == 1
+        assert "Error: " in result.stdout
+        assert settings.read_text() == before
+
+
+class TestDoctor:
+    @pytest.mark.usefixtures("settings")
+    @pytest.mark.anyio
+    async def test_healthy(self, sandbox: object) -> None:
+        result = run("doctor")
+        assert "✗" not in result.stdout
+        assert result.returncode == 0
+
+    def test_no_model(self) -> None:
+        result = run("doctor")
+        assert "derrick init" in result.stdout
+        assert result.returncode == 1
+
+    def test_missing_model(self, settings: Path) -> None:
+        settings.write_text(settings.read_text().replace("model: m\n", "model: gone\n"))
+        result = run("doctor")
+        assert "doesn't have gone" in result.stdout
+        assert result.returncode == 1
+
+    def test_missing_key(self, settings: Path) -> None:
+        settings.write_text("default_model: {provider: groq, model: m}")
+        result = run("doctor")
+        assert "GROQ_API_KEY" in result.stdout
+        assert result.returncode == 1
+
+    def test_broken_settings(self, settings: Path) -> None:
+        settings.write_text("nonsense: 1")
+        result = run("doctor")
+        assert "nonsense" in result.stdout
+        assert result.returncode == 1
+
+    @pytest.mark.usefixtures("settings")
+    def test_unavailable_provider(self, server: FakeServer) -> None:
+        server.reply("/v1/models", Reply(status=401))
+        result = run("doctor")
+        assert "Can't use fake/m" in result.stdout
+        assert result.returncode == 1
+
+
+class TestInit:
+    @pytest.fixture
+    def keyed(self, settings: Path, server: FakeServer) -> Path:
+        provider = {
+            "type": "openai_compatible",
+            "base_url": f"{server.url}/v1",
+            "api_key_env": "TEST_KEY",
+        }
+        settings.write_text(yaml.safe_dump({"providers": {"fake": provider}}))
+        return settings
+
+    def test_with_a_key(self, derrick: Start, keyed: Path, server: FakeServer) -> None:
+        program = derrick("init")
+        program.expect("Number: ")
+        program.enter("fake")
+        program.expect("API key")
+        program.enter("secret-key-123")
+        program.expect("Which model?")
+        program.enter("oth")
+        program.expect("1. other")
+        program.expect("search: ")
+        program.enter("1")
+        program.expect("Derrick will use fake/other")
+        assert program.exit_code() == 0
+
+        assert "secret-key-123" not in program.output
+        env = keyed.parent / ".env"
+        assert env.read_text() == "TEST_KEY=secret-key-123\n"
+        assert env.stat().st_mode & 0o777 == 0o600
+        assert yaml.safe_load(keyed.read_text())["default_model"]["model"] == "other"
+        assert server.requests("/v1/models")[-1].headers["authorization"] == (
+            "Bearer secret-key-123"
+        )
+
+    def test_then_chat(
+        self, derrick: Start, settings: Path, server: FakeServer, private_home: Path
+    ) -> None:
+        settings.unlink()
+        program = derrick()
+        program.expect("derrick init")
+        assert program.exit_code() == 1
+
+    def test_stopping_changes_nothing(self, derrick: Start, keyed: Path) -> None:
+        before = keyed.read_text()
+        program = derrick("init")
+        program.expect("Number: ")
+        program.interrupt()
+        assert program.exit_code() == 130
+        assert keyed.read_text() == before
+
+
+@pytest.mark.usefixtures("settings")
+class TestOthers:
+    def test_tools(self) -> None:
+        result = run("tools", "list")
+        for text in ("read_file", "allowed", "write_file", "asks first"):
+            assert text in result.stdout
+
+    def test_config_shows_no_keys(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("GROQ_API_KEY", "secret-key-123")
+        result = run("config")
+        assert "default_model" in result.stdout
+        assert "found: GROQ_API_KEY" in result.stdout
+        assert "secret-key-123" not in result.stdout
+
+    def test_chat_needs_a_terminal(self) -> None:
+        result = run()
+        assert result.returncode == 1
+        assert "terminal" in result.stdout
+
+    def test_sessions(self, derrick: Start, server: FakeServer) -> None:
+        assert "none yet" in run("sessions", "list").stdout
+        server.reply(CHAT, says("Fine"))
+        program = derrick()
+        program.prompt("first prompt")
+        program.expect("Fine")
+        program.prompt("/exit")
+        program.exit_code()
+
+        listed = run("sessions", "list").stdout
+        assert "first prompt" in listed
+        session_id = next(line for line in listed.splitlines() if "first" in line).split()[0]
+        assert run("sessions", "delete", "ffffffffff", "--yes").returncode == 1
+        assert run("sessions", "delete", session_id, "--yes").returncode == 0
+        assert "none yet" in run("sessions", "list").stdout

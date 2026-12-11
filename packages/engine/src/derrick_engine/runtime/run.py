@@ -1,7 +1,7 @@
 """The agent loop."""
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import aclosing
 from pathlib import Path
 from time import monotonic
@@ -66,17 +66,15 @@ class TaskRun:
         *,
         models: ModelRouter,
         tools: ToolExecutor,
-        conversation: Conversation,
         publish: Callable[[AgentEvent], None],
-        trusted_workspace: Path | None,
+        is_approved: Callable[[Path, str], bool],
         user_directory: Path | None,
     ) -> None:
         self.task = task
         self._models = models
         self._tools = tools
-        self._conversation = conversation
         self._publish = publish
-        self._trusted_workspace = trusted_workspace
+        self._is_approved = is_approved
         self._user_directory = user_directory
         self._sequence = 0
         self._permission_requests: dict[str, asyncio.Future[PermissionDecision]] = {}
@@ -84,7 +82,6 @@ class TaskRun:
     # Starting and ending. These never wait, so cannot be interrupted.
 
     def begin(self, request_id: str) -> None:
-        self._conversation.add_prompt(self.task.prompt)
         self.emit(TaskStarted, request_id=request_id)
         self._set_status(TaskStatus.RUNNING)
 
@@ -98,7 +95,6 @@ class TaskRun:
         self._end(TaskStatus.CANCELLED, TaskCancelled)
 
     def _end(self, status: TaskStatus, event: type[AgentEvent], **fields: Any) -> None:
-        self._conversation.end_task()
         self.emit(event, **fields)
         self._set_status(status)
 
@@ -113,12 +109,19 @@ class TaskRun:
 
     # The loop.
 
-    async def execute(self) -> str:
-        """Run the task and return the model's answer."""
+    async def execute(
+        self, conversation: Conversation, *, save: Callable[[], Awaitable[None]]
+    ) -> str:
+        """Run the task and return the model's answer.
+
+        `save` is called during the task, so that less is lost if Derrick is killed.
+        """
+        self._conversation = conversation
+        conversation.add_prompt(self.task.prompt)
         seconds = self.task.limits.timeout_seconds
         try:
             async with asyncio.timeout(seconds) as deadline:
-                return await self._loop()
+                return await self._loop(save)
         except TimeoutError:
             if not deadline.expired():
                 raise
@@ -126,9 +129,13 @@ class TaskRun:
                 FailureReason.TIMEOUT, f"stopped after {seconds:g} seconds"
             ) from None
 
-    async def _loop(self) -> str:
+    async def _loop(self, save: Callable[[], Awaitable[None]]) -> str:
+        workspace = self.task.workspace
         system = await asyncio.to_thread(
-            load_system_message, self._trusted_workspace, user_directory=self._user_directory
+            load_system_message,
+            workspace,
+            is_approved=lambda text: workspace is not None and self._is_approved(workspace, text),
+            user_directory=self._user_directory,
         )
         tools = tuple(self._tools.definitions(self.task))
         limit = self.task.limits.max_iterations
@@ -167,6 +174,7 @@ class TaskRun:
             cut_off = response.finish_reason is FinishReason.LENGTH
             for call in calls:
                 await self._handle_call(call, cut_off=cut_off)
+            await save()
         raise TaskStoppedError(
             FailureReason.ITERATION_LIMIT, f"stopped after {limit} calls to the model"
         )

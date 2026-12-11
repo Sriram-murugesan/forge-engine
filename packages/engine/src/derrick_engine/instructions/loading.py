@@ -5,6 +5,7 @@ go in: Derrick's own instructions, the user's, and those of a workspace the user
 approved. Earlier ones take priority.
 """
 
+from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 
@@ -21,19 +22,32 @@ class InstructionError(Exception):
 
 
 def load_system_message(
-    trusted_workspace: Path | None = None, *, user_directory: Path | None = None
+    workspace: Path | None = None,
+    *,
+    is_approved: Callable[[str], bool] = lambda text: False,
+    user_directory: Path | None = None,
 ) -> SystemMessage:
     """Combine all the instructions that apply.
 
-    Pass a workspace only if the user has approved it, because its instructions will be
+    A workspace's are left out unless `is_approved` accepts the text, because they will be
     obeyed. `user_directory` defaults to the config directory.
     """
     sections = [files(__package__).joinpath("core.md").read_text(encoding="utf-8")]
     if text := _read(user_directory or config_dir(), USER_FILE):
         sections.append(f"# The user's instructions\n\n{text}")
-    if trusted_workspace and (text := _read(trusted_workspace, WORKSPACE_FILE)):
-        sections.append(f"# This workspace's instructions\n\n{text}")
+    if workspace is not None:
+        try:
+            text = read_workspace_instructions(workspace)
+        except InstructionError:
+            text = ""  # it can't have been approved
+        if text and is_approved(text):
+            sections.append(f"# This workspace's instructions\n\n{text}")
     return SystemMessage(content="\n\n".join(section.strip() for section in sections))
+
+
+def read_workspace_instructions(workspace: Path) -> str:
+    """Read a workspace's instructions, to ask the user about. Empty if there are none."""
+    return _read(workspace, WORKSPACE_FILE)
 
 
 def _read(directory: Path, name: str) -> str:

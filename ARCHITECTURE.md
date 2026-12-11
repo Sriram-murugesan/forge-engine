@@ -1,7 +1,7 @@
 # Architecture
 
-Every module here exists except `sessions` and `memory`. The interfaces don't exist yet.
-Those parts are the design that later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
+Every module here exists except `memory`. Of the interfaces, only the CLI exists.
+The rest is the design that later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
 
 ## Overview
 
@@ -44,6 +44,7 @@ Each is a package in `derrick_engine`.
 | `execution` | The only path that runs tools; enforces permissions and timeouts | Deciding policy |
 | `sandbox` | Confining files and commands to the workspace | Deciding what may run |
 | `storage` | The database and audit log | What the data means |
+| `host` | Putting the engine together for an interface | Anything else |
 | `events` | Delivering events to interfaces | Event types, which are contracts |
 
 ### Dependency rules
@@ -55,6 +56,8 @@ Each is a package in `derrick_engine`.
 4. Only `providers` imports model libraries such as `openai`.
 5. Only `instructions` creates a `SystemMessage`, so untrusted text can't end up in one.
 6. Only `execution` creates a `ToolContext`, so nothing else can run a tool.
+7. Interfaces start the engine with `host.open_engine`, and never import `execution`, `permissions`,
+   `providers` or `tools`.
 
 `tests/unit/test_architecture.py` enforces these. Also, the engine never prints: in the
 native host, stdout carries the protocol. Ruff enforces that.
@@ -102,8 +105,10 @@ Every task ends with exactly one `TaskCompleted`, `TaskFailed` or `TaskCancelled
 
 ### Sessions
 
-Tasks in a session share a conversation, and run one at a time. Conversations are kept in memory
-until Milestone 5. Until Milestone 6 manages context size, a very long one will eventually fail.
+Tasks in a session share a conversation, and run one at a time. Conversations are saved in the
+database after each step, so being killed loses at most one. They can include file contents, so only
+the user can read the database. Each belongs to one kind of interface, so a conversation that a web
+page influenced can't continue in the terminal. Until Milestone 6 manages context size, a very long one will eventually fail.
 
 ## Instructions
 
@@ -111,7 +116,7 @@ The system message combines these, with earlier ones taking priority:
 
 1. Derrick's own, in `instructions/core.md`.
 2. The user's, in `~/.config/derrick/instructions.md`.
-3. The workspace's, in `DERRICK.md`, if the user has approved that workspace.
+3. The workspace's, in `DERRICK.md`, if the user has approved its exact text.
 
 Agent-specific and task-specific instructions will be added when there is more than one kind of
 agent.
@@ -198,7 +203,7 @@ their JSON Schema.
 | Source | Trusted? |
 |---|---|
 | Derrick's built-in instructions, the user's config and prompts | Yes |
-| Instruction files in a workspace | Only after the user approves that workspace |
+| Instruction files in a workspace | Only after the user approves their exact text |
 | Model output | No |
 | File contents, web pages, tool output, MCP servers | No |
 | Messages from the extension | No |
@@ -216,6 +221,7 @@ their JSON Schema.
 | **Sending data out** | No network in the sandbox by default. Network tools need permission |
 | **Other extensions** contacting the host | The native host manifest allows only Derrick's extension ID |
 | **Runaway tasks** | Iteration limits, timeouts and cancellation. Commands have limited memory, CPU, processes and disk |
+| **Disguised requests:** control codes or hidden characters in what a model wants to do | The CLI shows them as visible codes, and says when anything is cut short. What was typed before a question appeared doesn't answer it |
 | **Approval fatigue** | Requests show the exact action. "Allow for session" covers only that tool and permission |
 
 ### Sandbox

@@ -121,6 +121,25 @@ Limits set on a process don't apply to what it starts, so a command could get ar
 more. Linux control groups cover everything, and `systemd-run` sets one up without administrator
 rights. It is not required: without it, Derrick falls back to limits on each process.
 
+## 031: Interfaces share one way to start the engine
+`host.open_engine` connects the parts, so that the CLI and the native host can't differ in how tools
+are checked. A test stops the CLI importing the parts itself.
+
+## 032: Approving a workspace's instructions covers their exact text
+Otherwise a repository could win approval with harmless instructions, then change them in an update.
+
+## 033: The config file is edited as text
+`derrick models use` replaces only the lines it must, because rewriting the file from its parsed form
+would lose the user's comments. The result is checked before saving.
+
+## 034: The chat uses prompt_toolkit
+Python's own input can't draw an input box or menus, and stops everything else while it waits. Rich
+can draw, but not read keys.
+
+## 035: A permission menu starts with nothing chosen
+And ignores anything typed before it appeared. Otherwise, pressing Enter at the wrong moment could
+approve something the user hadn't read.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

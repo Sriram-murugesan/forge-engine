@@ -59,10 +59,10 @@ workspace and sandbox.
 - Repeating a denied call doesn't ask the user again. Real models do this.
 - Timeouts stop the whole process tree.
 
-## 5. CLI
+## 5. CLI (built)
 
 **Scope:** `derrick`, `init`, `chat`, `models`, `tools`, `config` and `doctor` commands; saved
-sessions; streaming output and permission prompts.
+sessions, with `--continue` and `--resume`; streaming output and permission prompts.
 
 **Tests:** unit tests for commands. End-to-end tests drive the CLI with a fake provider.
 
@@ -76,7 +76,7 @@ sessions; streaming output and permission prompts.
 ## 6. Coding agent
 
 **Scope:** code search and editing, Git awareness, running tests, token budgeting, context
-compression, memory, `derrick run` and `derrick --resume`.
+compression, memory, and `derrick run`.
 
 **Tests:** unit tests for editing and budgeting. End-to-end tests use sample repositories.
 

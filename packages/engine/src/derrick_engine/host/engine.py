@@ -1,0 +1,84 @@
+from collections.abc import AsyncGenerator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+
+from derrick_engine.config import Config, PermissionRule, load_api_keys
+from derrick_engine.contracts import ModelCapabilities, ModelRef, TaskOrigin, ToolDefinition
+from derrick_engine.execution import ExecutionManager, create_tools
+from derrick_engine.instructions import InstructionApprovals
+from derrick_engine.permissions import PermissionManager
+from derrick_engine.providers import ModelRouter, create_router
+from derrick_engine.runtime import AgentRuntime
+from derrick_engine.sandbox import Sandbox
+from derrick_engine.sessions import SessionStore
+from derrick_engine.storage import AuditLog, Database
+from derrick_engine.tools import ToolRegistry
+
+
+@dataclass(frozen=True)
+class Engine:
+    """Everything an interface needs. Use `open_engine`.
+
+    Interfaces run tasks only through `runtime`.
+    """
+
+    config: Config
+    runtime: AgentRuntime
+    sessions: SessionStore
+    approvals: InstructionApprovals
+    sandbox: Sandbox | None
+    """None if commands can't run here."""
+    _models: ModelRouter
+    _tools: ToolRegistry
+    _permissions: PermissionManager
+
+    @property
+    def tools(self) -> Sequence[tuple[ToolDefinition, PermissionRule]]:
+        """Each tool, and what the user's config says about it."""
+        definitions = [tool.definition for tool in self._tools.all]
+        return [(d, self._permissions.configured_rule(d)) for d in definitions]
+
+    async def list_models(self, provider: str) -> Sequence[str]:
+        """The models a provider offers. Raises `ProviderError`."""
+        return await self._models.list_models(provider)
+
+    async def capabilities(self, model: ModelRef) -> ModelCapabilities:
+        """What a model supports. Raises `ProviderError`."""
+        return await self._models.capabilities(model.provider, model.model)
+
+
+@asynccontextmanager
+async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engine, None]:
+    """Start an engine, and stop it at the end.
+
+    Raises `ConfigError` or `StorageError` if it can't start.
+    """
+    sandbox = await Sandbox.detect(config.sandbox.programs)
+    tools = create_tools(sandbox)
+    permissions = PermissionManager(config.permissions)
+    async with (
+        create_router(config, load_api_keys(config)) as models,
+        await Database.open() as database,
+    ):
+        approvals = await InstructionApprovals.load(database)
+        sessions = SessionStore(database, origin)
+        executor = ExecutionManager(
+            registry=tools, permissions=permissions, audit=AuditLog(database)
+        )
+        async with AgentRuntime(
+            models=models,
+            tools=executor,
+            origin=origin,
+            sessions=sessions,
+            is_approved=approvals.is_approved,
+        ) as runtime:
+            yield Engine(
+                config=config,
+                runtime=runtime,
+                sessions=sessions,
+                approvals=approvals,
+                sandbox=sandbox,
+                _models=models,
+                _tools=tools,
+                _permissions=permissions,
+            )

@@ -570,7 +570,11 @@ class TestTrust:
 
     async def test_approved_workspace_instructions_are_used(self, tmp_path: Path) -> None:
         (tmp_path / "DERRICK.md").write_text("use tabs")
-        harness = Harness(tmp_path, says("x"), is_trusted=lambda path: path == tmp_path)
+        harness = Harness(
+            tmp_path,
+            says("x"),
+            is_approved=lambda path, text: (path, text) == (tmp_path, "use tabs"),
+        )
         await harness.run(workspace=tmp_path)
         assert "use tabs" in str(harness.model.requests[0].messages[0])
 

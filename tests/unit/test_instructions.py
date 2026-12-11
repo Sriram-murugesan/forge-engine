@@ -2,7 +2,11 @@ import os
 from pathlib import Path
 
 import pytest
-from derrick_engine.instructions import InstructionError, load_system_message
+from derrick_engine.instructions import (
+    InstructionError,
+    load_system_message,
+    read_workspace_instructions,
+)
 
 
 @pytest.fixture
@@ -20,7 +24,9 @@ def workspace(tmp_path: Path) -> Path:
 
 
 def load(user: Path, workspace: Path | None = None) -> str:
-    return load_system_message(workspace, user_directory=user).content
+    return load_system_message(
+        workspace, is_approved=lambda text: True, user_directory=user
+    ).content
 
 
 def test_core_instructions_need_no_files(user: Path) -> None:
@@ -51,7 +57,16 @@ def test_workspace_file_cannot_link_outside(user: Path, workspace: Path, tmp_pat
     (tmp_path / "id_rsa").write_text("PRIVATE KEY")
     (workspace / "DERRICK.md").symlink_to(tmp_path / "id_rsa")
     with pytest.raises(InstructionError, match="outside"):
-        load(user, workspace)
+        read_workspace_instructions(workspace)
+    assert "PRIVATE KEY" not in load(user, workspace)
+
+
+def test_unapproved_instructions_are_left_out(user: Path, workspace: Path) -> None:
+    (workspace / "DERRICK.md").write_text("version 2")
+    for approved, included in (("version 1", False), ("version 2", True)):
+        message = load_system_message(workspace, is_approved=approved.__eq__, user_directory=user)
+        assert ("version 2" in message.content) is included
+    assert "version 2" not in load_system_message(workspace, user_directory=user).content
 
 
 def test_workspace_itself_can_be_a_link(user: Path, workspace: Path, tmp_path: Path) -> None:
