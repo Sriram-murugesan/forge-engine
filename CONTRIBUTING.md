@@ -74,7 +74,25 @@ published without the maintainer's approval. Before a release:
    **[contact to be decided before release]** placeholder in CODE_OF_CONDUCT.md with a real private
    contact, turn on GitHub's private vulnerability reporting, which SECURITY.md relies on, and
    rename the GitHub repository to `derrick-cli`, which the links in the packages already use.
-6. Publish the engine first, then the CLI, to TestPyPI and then PyPI.
+6. Once that is merged into `main`, tag the merge commit with the version and push the tag:
+   `git tag v1.0.0rc1 && git push origin v1.0.0rc1`.
+
+Pushing the tag starts `.github/workflows/release.yml`. It checks that the tag is on `main` and
+matches both versions, then builds and installs the packages. It publishes them to TestPyPI, and
+then to PyPI, the engine first each time. A version can't be uploaded twice, so a mistake needs a
+new version.
+
+### Setting up publishing, once
+
+Publishing uses PyPI's trusted publishing, so no password or token is kept anywhere. Do this after
+renaming the repository, because PyPI checks its name:
+
+1. On both pypi.org and test.pypi.org, add a "pending publisher" for each of `derrick-engine` and
+   `derrick-cli`: owner `Sriram-murugesan`, repository `derrick-cli`, workflow `release.yml`, and
+   environment `pypi` on PyPI or `testpypi` on TestPyPI.
+2. In the repository's settings, under Environments, create `testpypi` and `pypi`. Give `pypi`
+   yourself as a required reviewer, so that each release waits for you to try it from TestPyPI
+   first, and allow only tags matching `v*` to use both environments.
 
 ## Pull requests
 

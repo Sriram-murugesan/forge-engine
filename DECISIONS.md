@@ -265,6 +265,12 @@ It was still called forge-engine. Using the name of the package people install m
 easier to find, and the links in the packages and documentation already point there. The
 repository on GitHub has to be renamed before those links work.
 
+## 061: Releases are published by a workflow, without a token
+Pushing a version tag publishes both packages from GitHub Actions, using PyPI's trusted publishing.
+No token can leak, and PyPI accepts uploads only from this workflow and environment. The tag must be
+on `main`, where CI must pass, and must match both versions. TestPyPI comes first, and PyPI waits
+for the maintainer's approval. The workflow uses `uv publish` rather than another action.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead
