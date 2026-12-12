@@ -20,7 +20,7 @@ from derrick_engine.contracts import (
     ToolExecutionFinished,
     new_id,
 )
-from derrick_engine.host import Engine
+from derrick_engine.host import Engine, UndoError
 
 from derrick_cli.permission import summarize
 from derrick_cli.terminal import Terminal
@@ -40,11 +40,39 @@ async def run_task(
     Nobody is there to ask, so only tools in `allowed` may do what needs permission, and only
     if it can be undone.
     """
+    session_id = new_id()
+    answer = await _follow(engine, terminal, prompt, model, workspace, allowed, session_id)
+    if workspace is not None:
+        await _report_changes(engine, terminal, workspace, session_id)
+    return answer
+
+
+async def _report_changes(
+    engine: Engine, terminal: Terminal, workspace: Path, session_id: str
+) -> None:
+    """Say how to undo, since a model can be misled into changing what it shouldn't."""
+    try:
+        plan = await engine.undo.preview(workspace)
+    except UndoError:
+        return
+    if plan is not None and plan.session_id == session_id:
+        terminal.say("Derrick changed files. To put them back: derrick, then /undo", "dim")
+
+
+async def _follow(
+    engine: Engine,
+    terminal: Terminal,
+    prompt: str,
+    model: ModelRef,
+    workspace: Path | None,
+    allowed: Collection[str],
+    session_id: str,
+) -> str | None:
     with engine.runtime.subscribe() as events:
         engine.runtime.send(
             StartTask(
                 request_id=new_id(),
-                session_id=new_id(),
+                session_id=session_id,
                 prompt=prompt,
                 model=model,
                 workspace=workspace,

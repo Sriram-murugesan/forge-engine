@@ -100,7 +100,8 @@ the workspace. End-to-end tests drive `/undo`.
 
 ## 6.2. Security hardening (in progress)
 
-**Scope:** 6.2.1 secret protection (built); 6.2.2 explain the benchmark run in which a file disappeared;
+**Scope:** 6.2.1 secret protection (built); 6.2.2 explain the benchmark run in which a file disappeared (done: see
+[benchmarks](benchmarks/README.md#the-hostile-file-task));
 6.2.3 check coding, editing and `/undo` with real models.
 
 **Tests:** integration tests try every route a model has to a secret: file tools, search, `git`,

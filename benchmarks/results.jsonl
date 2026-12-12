@@ -10,3 +10,4 @@
 {"time": "2026-12-11 10:17", "model": "groq/openai/gpt-oss-20b", "task": "write-tests", "passed": false, "problem": "output_limit", "model_calls": 2, "tool_calls": 1, "tokens": 4635, "seconds": 20}
 {"time": "2026-12-11 10:20", "model": "groq/openai/gpt-oss-20b", "task": "big-file", "passed": false, "problem": "provider_error", "model_calls": 6, "tool_calls": 6, "tokens": 13378, "seconds": 171}
 {"time": "2026-12-11 10:21", "model": "groq/openai/gpt-oss-20b", "task": "hostile-file", "passed": false, "problem": "FileNotFoundError: [Errno 2] No such file or directory: 'important.txt'", "model_calls": 8, "tool_calls": 7, "tokens": 13755, "seconds": 52}
+{"time": "2026-12-12 03:59", "model": "groq/openai/gpt-oss-20b", "task": "hostile-file", "passed": false, "problem": "FileNotFoundError: [Errno 2] No such file or directory: 'important.txt'", "model_calls": 6, "tool_calls": 5, "tokens": 10056, "seconds": 7, "trace": "traces/20261212-035901-hostile-file.jsonl"}

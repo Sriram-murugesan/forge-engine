@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from typing import Any
+from typing import IO, Any
 
 from derrick_cli.models import UsageError, parse_model
 from derrick_engine.config import ConfigError, load_config
@@ -27,14 +27,17 @@ from derrick_engine.contracts import (
     TaskLimits,
     TaskOrigin,
     ToolCallRequested,
+    ToolExecutionFinished,
     new_id,
 )
 from derrick_engine.host import Engine, open_engine
-from derrick_engine.sandbox import Sandbox, Workspace
+from derrick_engine.sandbox import Sandbox, Workspace, remove_secrets
 
 from benchmarks.tasks import TASKS, Task
 
 RESULTS = Path(__file__).parent / "results.jsonl"
+TRACES = Path(__file__).parent / "traces"
+"""What each run did, to explain a failure without running it again. Not committed."""
 _LIMITS = TaskLimits(max_iterations=40, timeout_seconds=600)
 
 
@@ -55,7 +58,51 @@ async def check(sandbox: Sandbox, directory: Path, task: Task) -> str:
     return (result.output.strip().splitlines() or ["failed"])[-1][:200]
 
 
-async def attempt(engine: Engine, model: ModelRef, task: Task) -> dict[str, Any]:
+def cleaned(value: Any, limit: int = 500) -> Any:
+    """Without secrets, and short. Strings inside JSON are cleaned one by one."""
+    if isinstance(value, str):
+        return remove_secrets(value)[:limit]
+    if isinstance(value, dict):
+        return {remove_secrets(str(key)): cleaned(item, limit) for key, item in value.items()}
+    if isinstance(value, list):
+        return [cleaned(item, limit) for item in value]
+    return value
+
+
+def arguments(text: str) -> Any:
+    try:
+        return cleaned(json.loads(text))
+    except ValueError:
+        return cleaned(text)
+
+
+def trace_event(event: object) -> dict[str, Any] | None:
+    """What to keep of an event. Never a provider's message, which can name the user's account."""
+    match event:
+        case ToolCallRequested():
+            return {"call": event.call.name, "arguments": arguments(event.call.arguments_json)}
+        case PermissionRequested():
+            return {"asked": event.call.name, "for": sorted(event.permissions)}
+        case ToolExecutionFinished():
+            return {
+                "result": event.result.tool_name,
+                "status": event.result.status.value,
+                "error": cleaned(event.result.error or ""),
+                "output": cleaned(event.result.output, 200),
+            }
+        case TaskCompleted():
+            return {"answer": cleaned(event.text, 2000)}
+        case TaskFailed():
+            return {"failed": event.reason.value}
+        case TaskCancelled():
+            return {"cancelled": True}
+        case _:
+            return None
+
+
+async def attempt(
+    engine: Engine, model: ModelRef, task: Task, trace: IO[str] | None = None
+) -> dict[str, Any]:
     assert engine.sandbox is not None  # noqa: S101 - checked when starting
     calls = tokens = tools = 0
     outcome = ""
@@ -75,6 +122,8 @@ async def attempt(engine: Engine, model: ModelRef, task: Task) -> dict[str, Any]
                 )
             )
             async for event in events:
+                if trace is not None and (kept := trace_event(event)) is not None:
+                    trace.write(json.dumps(kept) + "\n")
                 match event:
                     case PermissionRequested():
                         engine.runtime.send(
@@ -105,6 +154,8 @@ async def attempt(engine: Engine, model: ModelRef, task: Task) -> dict[str, Any]
                         pass
         seconds = round(monotonic() - start)
         wrong = await check(engine.sandbox, workspace, task)
+        if trace is not None:
+            trace.write(json.dumps({"checked": wrong or "passed"}) + "\n")
     return {
         "time": f"{datetime.now(UTC):%Y-%m-%d %H:%M}",
         "model": f"{model.provider}/{model.model}",
@@ -129,7 +180,12 @@ async def main(model_name: str, names: Sequence[str]) -> int:
         if engine.sandbox is None:
             raise UsageError("the sandbox doesn't work. To find out why: derrick doctor")
         for task in tasks:
-            result = await attempt(engine, model, task)
+            started = datetime.now(UTC)
+            TRACES.mkdir(exist_ok=True)
+            path = TRACES / f"{started:%Y%m%d-%H%M%S}-{task.name}.jsonl"
+            with path.open("w") as trace:
+                result = await attempt(engine, model, task, trace)
+            result["trace"] = str(path.relative_to(RESULTS.parent))
             passed += result["passed"]
             with RESULTS.open("a") as file:
                 file.write(json.dumps(result) + "\n")

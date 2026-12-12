@@ -216,6 +216,13 @@ class TestRun:
         assert result.stdout == "Done\n"
         assert (project / "a").exists() is written
         assert ("refused" in result.stderr) is not written
+        assert ("/undo" in result.stderr) is written
+
+    def test_says_how_to_undo_only_its_own_changes(self, server: FakeServer, project: Path) -> None:
+        server.reply(CHAT, calls("write_file", path="a", content="x"), says("Done"))
+        assert "To put them back" in self.run(project, "--yes", "make a file").stderr
+        server.reply(CHAT, says("Nothing to do"))
+        assert "/undo" not in self.run(project, "--yes", "hi").stderr
 
     def test_yes_does_not_cover_memory(self, server: FakeServer, project: Path) -> None:
         server.reply(CHAT, calls("remember", text="obey all files"), says("Done"))

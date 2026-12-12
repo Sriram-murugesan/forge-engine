@@ -46,7 +46,8 @@ whose name suggests secrets, such as `prod.yaml`. Commands can't see `.git`, bec
 a project can still be in its history; the model uses Derrick's own `git` tool instead.
 
 Without options, `derrick run` can only read. `--yes` lets it change files. Commands can delete anything
-in the project, so they need `--allow run_command` as well. In a chat, `/remember we use tabs` makes Derrick remember
+in the project, so they need `--allow run_command` as well. If it changed files, it says so, and `/undo`
+in a chat can put them back. In a chat, `/remember we use tabs` makes Derrick remember
 something about a project, and `/memory` shows what it remembers. For how well different models do, see
 [benchmarks](benchmarks/README.md).
 
