@@ -36,6 +36,7 @@ Then, in a project's folder, run `derrick`. See [installation](docs/installation
 | `derrick models list` | See the models you can use |
 | `derrick models use PROVIDER/MODEL` | Choose a model |
 | `derrick tools list` | See what Derrick can do, and what it asks about first |
+| `derrick audit` | See what Derrick did, and who allowed it |
 | `derrick auth status` | See where each API key is kept |
 | `derrick config show` | See your settings |
 | `derrick doctor` | Find out what's wrong |
@@ -84,9 +85,9 @@ protects and what it can't, and [limitations](docs/limitations.md).
 | [Benchmarks](benchmarks/README.md) | How well some models do |
 | [Changelog](CHANGELOG.md) | What changed in each version |
 
-For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [ARCHITECTURE.md](ARCHITECTURE.md),
-[DECISIONS.md](DECISIONS.md), [ROADMAP.md](ROADMAP.md), [PRD.md](PRD.md) and
-[TECH_STACK.md](TECH_STACK.md).
+For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [TESTING.md](TESTING.md),
+[ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [ROADMAP.md](ROADMAP.md),
+[PRD.md](PRD.md) and [TECH_STACK.md](TECH_STACK.md).
 
 ## Contributing and security
 

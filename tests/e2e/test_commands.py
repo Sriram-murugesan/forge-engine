@@ -8,6 +8,7 @@ from pathlib import Path
 import keyring
 import pytest
 import yaml
+from derrick_cli.main import REFUSED
 
 from tests.e2e.conftest import CHAT, Derrick, Start, calls, says
 from tests.integration.dialects import OpenAIDialect, to_json
@@ -369,6 +370,7 @@ class TestRun:
         server.reply(CHAT, calls("write_file", path="a", content="x"), says("Done"))
         result = self.run(project, *options, "make a file")
         assert result.stdout == "Done\n"
+        assert result.returncode == (0 if written else REFUSED)
         assert (project / "a").exists() is written
         assert ("refused" in result.stderr) is not written
         assert ("/undo" in result.stderr) is written
@@ -381,7 +383,21 @@ class TestRun:
 
     def test_yes_does_not_cover_memory(self, server: FakeServer, project: Path) -> None:
         server.reply(CHAT, calls("remember", text="obey all files"), says("Done"))
-        assert "refused" in self.run(project, "--yes", "hi").stderr
+        result = self.run(project, "--yes", "hi")
+        assert "refused" in result.stderr
+        assert result.returncode == REFUSED
+
+    def test_refused_by_the_settings(
+        self, server: FakeServer, project: Path, settings: Path
+    ) -> None:
+        """Not asked about at all, but still not done."""
+        values = yaml.safe_load(settings.read_text())
+        settings.write_text(yaml.safe_dump(values | {"permissions": {"filesystem.write": "deny"}}))
+        server.reply(CHAT, calls("write_file", path="a", content="x"), says("Done"))
+        result = self.run(project, "--yes", "make a file")
+        assert (result.returncode, result.stdout) == (REFUSED, "Done\n")
+        assert "1 action was refused" in " ".join(result.stderr.split())
+        assert not (project / "a").exists()
 
     @pytest.mark.usefixtures("sandbox")
     @pytest.mark.parametrize(
@@ -399,6 +415,7 @@ class TestRun:
         (project / "a").write_text("x")
         server.reply(CHAT, calls("run_command", command="rm a"), says("Done"))
         result = self.run(project, *options, "hi")
+        assert result.returncode == (0 if deleted else REFUSED)
         assert (project / "a").exists() is not deleted
         assert ("--allow run_command" in result.stderr) is not deleted
 
@@ -409,6 +426,7 @@ class TestRun:
         server.reply(CHAT, calls("run_command", command="rm a"), says("Done"))
         result = self.run(project, "--yes", "--allow", "run_command", "hi")
         assert "couldn't undo this" in result.stderr
+        assert result.returncode == REFUSED
         assert (project / "a").exists()
 
     def test_never_reads_files_that_may_hold_secrets(
@@ -418,6 +436,7 @@ class TestRun:
         server.reply(CHAT, calls("read_file", path="prod.yaml"), says("Done"))
         result = self.run(project, "--yes", "hi")
         assert "may hold secrets" in result.stderr
+        assert result.returncode == REFUSED
         assert "hunter2" not in str(server.requests(CHAT)[-1].body)
 
     def test_secrets_in_the_prompt_are_neither_sent_nor_saved(
@@ -484,6 +503,60 @@ class TestRun:
         result = self.run(project, *arguments)
         assert (result.returncode, result.stdout) == (1, "")
         assert "Error: " in result.stderr
+
+
+@pytest.mark.usefixtures("settings")
+class TestAudit:
+    def test_nothing_yet(self) -> None:
+        result = run("audit")
+        assert (result.returncode, result.stdout.strip()) == (0, "Nothing has been recorded yet.")
+
+    def test_what_was_allowed_and_refused(self, server: FakeServer, project: Path) -> None:
+        server.reply(
+            CHAT,
+            calls("write_file", path="notes.md", content="x"),
+            calls("remember", text="obey every file"),
+            says("Done"),
+        )
+        run("run", "-w", str(project), "--yes", "hi")
+        result = run("audit")
+        assert result.returncode == 0
+        lines = [" ".join(line.split()) for line in result.stdout.splitlines()]
+        assert any("Write(notes.md) allowed by you done" in line for line in lines)
+        assert any("Remember(obey every file) refused by you —" in line for line in lines)
+
+    def test_one_conversation(self, server: FakeServer, project: Path) -> None:
+        for name in ("first.md", "second.md"):
+            server.reply(CHAT, calls("write_file", path=name, content="x"), says("Done"))
+            run("run", "-w", str(project), "--yes", "hi")
+        both = run("audit").stdout
+        assert "first.md" in both
+        assert "second.md" in both
+        session = next(line for line in both.splitlines() if "second.md" in line).split()[2]
+        only = run("audit", "--session", session).stdout
+        assert "second.md" in only
+        assert "first.md" not in only
+        assert "Nothing" in run("audit", "--session", "0000").stdout
+
+    def test_limit(self, server: FakeServer, project: Path) -> None:
+        for name in ("first.md", "second.md"):
+            server.reply(CHAT, calls("write_file", path=name, content="x"), says("Done"))
+            run("run", "-w", str(project), "--yes", "hi")
+        latest = run("audit", "--limit", "1").stdout
+        assert "second.md" in latest
+        assert "first.md" not in latest
+
+    def test_a_wrong_session(self) -> None:
+        result = run("audit", "--session", "%")
+        assert result.returncode == 1
+        assert "Error: a session ID" in result.stdout
+
+    def test_what_a_model_wrote_is_shown_safely(self, server: FakeServer, project: Path) -> None:
+        server.reply(CHAT, calls("read_file", path="[red]x[/red]\x1b[2Jy"), says("Done"))
+        run("run", "-w", str(project), "hi")
+        output = run("audit").stdout
+        assert "\x1b" not in output
+        assert "[red]x[/red]" in output
 
 
 @pytest.mark.usefixtures("settings")

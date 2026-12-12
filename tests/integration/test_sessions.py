@@ -263,6 +263,23 @@ class TestProviderFailures:
         roles = [message.role for message in second.model.requests[0].messages]
         assert roles == ["system", "user", "assistant", "tool", "user"]
 
+    async def test_continuing_after_an_unanswered_prompt(
+        self, tmp_path: Path, store: SessionStore
+    ) -> None:
+        """Version 0.1 saved prompts before their answer. Nothing new may be lost after one."""
+        old = [UserMessage(content="fix it"), UserMessage(content="never answered")]
+        await store.append(
+            "s", [*old[:1], AssistantMessage(content="Fixed.")], position=0, workspace=None
+        )
+        await store.append("s", old[1:], position=2, workspace=None)
+
+        harness = Harness(tmp_path, says("Hello again"), sessions=store)
+        assert isinstance((await harness.run("and now?"))[-1], TaskCompleted)
+        sent = [message.content for message in harness.model.requests[0].messages[1:]]
+        assert sent == ["fix it", "Fixed.", "and now?"]
+        saved = [message.content for message in await store.load("s")]
+        assert saved == ["fix it", "Fixed.", "never answered", "and now?", "Hello again"]
+
     async def test_saving_can_fail_without_losing_what_was_saved(
         self, tmp_path: Path, store: SessionStore, database: Database
     ) -> None:

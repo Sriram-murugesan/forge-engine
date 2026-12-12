@@ -101,8 +101,12 @@ to 5 times by default. It doesn't retry those that can't, and says what to do:
 | The conversation is too long for the model | Start a new one with `/new`, or ask about less at once |
 | Too many requests | Wait, then try again |
 
+If an answer breaks off partway, Derrick doesn't retry, because you may already have seen part of
+it.
+
 A failure never loses your conversation: continue it with `derrick --continue`. Tools that had
-already run aren't run again.
+already run aren't run again. The message that failed isn't kept, as it may be why it failed, so
+send it again if you need to.
 
 The number of attempts and the longest wait between them are in the config:
 

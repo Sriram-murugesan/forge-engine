@@ -57,6 +57,16 @@ lets it change files. Commands need `--allow run_command` as well, because a com
 anything in the project. Anything that couldn't be undone, or that needs a sensitive file, is
 refused.
 
+Its exit code says how it went, so a script can tell when the work may be incomplete:
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Failed, for example because of a provider, the settings or the task. The reason is printed |
+| 2 | Wrong usage, such as an unknown option |
+| 3 | Finished, but something the model tried was refused, so the task may not be done |
+| 130 | Interrupted, with Ctrl+C |
+
 Only use `--yes` and `--allow run_command` in a project you can restore, such as a clean Git
 checkout.
 
@@ -147,6 +157,10 @@ Keep secrets out of your project where you can, in files named like `.env`.
 
 These can contain your code. Derrick sends nothing anywhere except to the model providers you
 choose.
+
+`derrick audit` shows the latest actions: what was asked for, who allowed or refused it, and what
+happened. `--session ID` shows one conversation's, and `--limit` how many. File contents and output
+aren't recorded.
 
 ## Project instructions
 

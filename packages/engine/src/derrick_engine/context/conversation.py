@@ -41,6 +41,15 @@ class Conversation:
         self.summarized = 0
         """Messages before this position are replaced by a summary."""
         self._summary = ""
+        self._ignored = {
+            i
+            for i, message in enumerate(messages)
+            if isinstance(message, UserMessage)
+            and (i + 1 == len(messages) or isinstance(messages[i + 1], UserMessage))
+        }
+        """Prompts that older versions saved but that got no answer. Like a prompt that fails now,
+        they aren't shown to the model again, as they may be why it failed. They stay, because
+        what is saved is never changed, and positions here are positions in the saved session."""
         for message in messages:
             if isinstance(message, AssistantMessage):
                 self._unanswered = [call.id for call in message.tool_calls]
@@ -67,14 +76,18 @@ class Conversation:
         if not isinstance(self._messages[self.summarized], UserMessage):
             # Partway through a task, so repeat what was asked for.
             prompt = next(
-                m for m in reversed(self._messages[: self.summarized]) if isinstance(m, UserMessage)
+                m
+                for i, m in reversed(list(enumerate(self._messages[: self.summarized])))
+                if isinstance(m, UserMessage) and i not in self._ignored
             )
             start.append(UserMessage(content=shorten(prompt.content, _MAX_PROMPT)))
         return (*start, *self.after(self.summarized))
 
     def after(self, position: int) -> Sequence[Message]:
         """What the model would see of the messages from a position."""
-        return tuple(self._show(i) for i in range(position, len(self._messages)))
+        return tuple(
+            self._show(i) for i in range(position, len(self._messages)) if i not in self._ignored
+        )
 
     @property
     def steps(self) -> Sequence[int]:
@@ -87,7 +100,9 @@ class Conversation:
     def transcript(self, end: int, max_chars: int) -> str:
         """What isn't in the summary yet, up to a position, to be added to it."""
         parts = [f"Summary of what came before: {self._summary}"] if self._summary else []
-        for message in self._messages[self.summarized : end]:
+        for i, message in enumerate(self._messages[self.summarized : end], self.summarized):
+            if i in self._ignored:
+                continue
             parts.append(f"{message.role}: {shorten(message.content, 1500)}")
             if isinstance(message, AssistantMessage):
                 parts += [
@@ -133,8 +148,13 @@ class Conversation:
                 ToolMessage(tool_call_id=call_id, content="Not run: the task was stopped.")
             )
         self._unanswered = []
-        # A prompt that got no response may be the reason for the failure.
-        if self._messages and isinstance(self._messages[-1], UserMessage):
+        # A prompt that got no response may be the reason for the failure. It was never saved.
+        last = len(self._messages) - 1
+        if (
+            last >= 0
+            and isinstance(self._messages[last], UserMessage)
+            and last not in self._ignored
+        ):
             self._messages.pop()
 
 

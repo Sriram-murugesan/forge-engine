@@ -249,6 +249,17 @@ them. A test checks that every link and anchor works, every `derrick` command an
 `/` command in the guides exists, and every settings example is valid. The guides describe only what
 Derrick does now; plans are in the roadmap.
 
+## 058: `derrick run` exits with 3 when something was refused
+A script needs to know whether the work was done. When the model tries something that isn't
+allowed, it usually carries on and answers anyway, so exiting with 0 would report success for work
+that may be incomplete. 3 is used, rather than 1, so that scripts can tell "refused" from "failed".
+Both actions the user's flags didn't allow and actions the config denies count.
+
+## 059: The audit log can be read with `derrick audit`
+Users who want to check what Derrick did shouldn't need SQLite. The command only reads. It shows a
+one-line summary of each action, never file contents, which aren't recorded anyway, and shows what
+a model wrote with control codes made visible, like everything else from a model.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

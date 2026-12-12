@@ -36,6 +36,7 @@ from rich.table import Table
 from rich.text import Text
 
 from derrick_cli import auth
+from derrick_cli.audit import show_audit
 from derrick_cli.chat import Chat
 from derrick_cli.doctor import Doctor
 from derrick_cli.logo import logo
@@ -67,6 +68,9 @@ app.add_typer(config_app, name="config")
 terminal = Terminal()
 
 _DESTRUCTIVE = frozenset({Permission.FILESYSTEM_DESTROY, Permission.PROCESS_EXECUTE})
+# derrick run's exit code when it finished, but some of what the model tried wasn't allowed. Others:
+# 0 done, 1 failed, 2 wrong usage (from typer), 130 interrupted.
+REFUSED = 3
 
 ModelOption = Annotated[
     str | None, typer.Option("--model", "-m", help="Use this provider/model, just this time.")
@@ -167,6 +171,8 @@ def run(
     """Do one task, without asking anything. For scripts.
 
     The answer goes to standard output, and everything else to standard error.
+
+    Exit codes: 0 done, 1 failed, 2 wrong usage, 3 something was refused, 130 interrupted.
     """
     progress = Terminal(Console(stderr=True, highlight=False))
     _run(_run_once(progress, prompt, model, workspace, allow or [], yes), progress)
@@ -204,7 +210,7 @@ async def _run_once(
             progress.say(
                 f"Ignoring {WORKSPACE_FILE}, because you haven't approved it in a chat.", "yellow"
             )
-        answer = await run_task(
+        outcome = await run_task(
             engine,
             progress,
             prompt=prompt,
@@ -212,9 +218,13 @@ async def _run_once(
             workspace=workspace,
             allowed=allowed,
         )
-    if answer is None:
+    if outcome.answer is None:
         raise typer.Exit(1)
-    sys.stdout.write(f"{clean(answer)}\n")
+    sys.stdout.write(f"{clean(outcome.answer)}\n")
+    if outcome.refused:
+        actions = "action was" if outcome.refused == 1 else "actions were"
+        progress.say(f"{outcome.refused} {actions} refused, so the task may not be done.", "yellow")
+        raise typer.Exit(REFUSED)
 
 
 def _has_unapproved_instructions(is_approved: Callable[[Path, str], bool], workspace: Path) -> bool:
@@ -499,6 +509,20 @@ def list_tools() -> None:
                 terminal.say("Commands are turned off. To find out why: derrick doctor", "yellow")
 
     _run(show())
+
+
+@app.command("audit")
+def audit(
+    limit: Annotated[
+        int, typer.Option("--limit", "-n", min=1, max=10_000, help="How many to show.")
+    ] = 20,
+    session: Annotated[
+        str | None,
+        typer.Option("--session", "-s", metavar="ID", help="Only this conversation's."),
+    ] = None,
+) -> None:
+    """Show what Derrick was asked to do, who allowed it, and what happened."""
+    _run(show_audit(terminal, limit, session))
 
 
 @sessions_app.command("list")

@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import AwareDatetime, Field
-from sqlalchemy import Column, Float, String, Table, insert, select, update
+from sqlalchemy import Column, Float, Select, String, Table, insert, select, update
 
 from derrick_engine.contracts import Contract, ExecutionResult, new_id, utc_now
 from derrick_engine.storage.database import Database, metadata
@@ -81,6 +82,16 @@ class AuditLog:
     async def entries(self, task_id: str) -> list[AuditEntry]:
         """A task's entries, oldest first."""
         query = select(_audit).where(_audit.c.task_id == task_id).order_by(_audit.c.time)
+        return await self._select(query)
+
+    async def recent(self, limit: int, session: str | None = None) -> list[AuditEntry]:
+        """The latest entries, oldest first. `session` may be the start of a session's ID."""
+        query = select(_audit).order_by(_audit.c.time.desc(), _audit.c.id).limit(limit)
+        if session is not None:
+            query = query.where(_audit.c.session_id.startswith(session, autoescape=True))
+        return list(reversed(await self._select(query)))
+
+    async def _select(self, query: Select[Any]) -> list[AuditEntry]:
         async with self._engine.connect() as connection:
             rows = (await connection.execute(query)).mappings().all()
         return [

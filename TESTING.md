@@ -1,0 +1,133 @@
+# Testing
+
+How Derrick is tested, and which tests cover what users rely on. For how to run the checks, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Kinds of test
+
+| Kind | Where | What it uses |
+|---|---|---|
+| Unit | `tests/unit` | One module, in memory |
+| Integration | `tests/integration` | Several modules, a real database, a real sandbox, and a fake provider over HTTP |
+| End to end | `tests/e2e` | The real `derrick` command, in a pretend terminal or as a subprocess, with a fake provider and a fake keychain |
+| User workflows | `tests/e2e/test_workflows.py` | Whole journeys of the users below |
+| Security regressions | marked in the tables below | Any of the above |
+| Provider failures | `tests/integration/test_providers.py` | A fake server that answers like each provider, or fails as they do |
+| Packages | `tests/e2e/test_package.py`, and CI's `package` job | The built wheels and source archives, installed with `uv tool install` in a clean environment |
+| Documentation | `tests/unit/test_docs.py` | Links, commands and settings in the guides |
+| Live | `tests/live`, marked `live` | A real model. Optional, never in CI |
+
+Tests never use the developer's settings, keys, keychain or data, except the live ones, which use
+their settings and keys but save into a temporary home. CI runs everything but the live tests on
+Python 3.12, 3.13 and 3.14, and with the oldest dependencies the packages accept.
+
+Sandbox tests are skipped on machines where bubblewrap doesn't work, and fail in CI if it doesn't.
+
+## User workflows
+
+Exit codes are those of `derrick run`: 0 done, 1 failed, 2 wrong usage, 3 something was refused,
+130 interrupted. Other commands exit with 0 or 1, and chats with 0 when left, or 130.
+
+### New user
+
+| Step | Input | Expected | Security | Exit | Retried | State kept | Tests |
+|---|---|---|---|---|---|---|---|
+| Installs | `uv tool install derrick-cli` | `derrick` works | Nothing private in the packages | 0 | — | — | `test_package.py`, CI `package` |
+| Starts with nothing set up | `derrick run` or `derrick` | Says to run `derrick setup`; no provider is called | — | 1 | No | — | `TestNewUser`, `TestSetup.test_then_chat` |
+| Sets up OpenRouter | `derrick setup`, key, model | Key checked with the provider, then kept in the keychain; model chosen | Key never shown or written to a file; a refused key isn't kept | 0 | — | Settings comments kept | `TestNewUser`, `TestSetup` |
+| Checks | `derrick doctor` | Every line passes | — | 0 | — | — | `TestNewUser`, `TestDoctor` |
+| Starts a coding task | a chat that writes a file | Asks first, then writes it | The key is only sent to its provider | 0 | — | Conversation saved | `TestNewUser`, `TestPermission` |
+
+### Existing user
+
+| Step | Input | Expected | Security | Exit | Retried | State kept | Tests |
+|---|---|---|---|---|---|---|---|
+| Upgrades from 0.1 | any command | Database upgraded once, after a private copy is saved | Damaged database never upgraded, deleted or replaced | 0 | — | Everything; copy kept | `TestExistingUser`, `test_database.py::TestUpgrade` |
+| Upgrade is killed | killed partway | Old database left as it was | — | — | Next start | Everything | `TestUpgrade.test_killed_while_upgrading` |
+| Keeps settings | any command | `config.yaml` byte for byte the same | — | 0 | — | Yes | `TestExistingUser` |
+| Keeps sessions | `derrick sessions list`, `--resume` | Old conversations listed and continued | — | 0 | — | Yes, and new messages are saved after old ones | `TestExistingUser`, `TestProviderFailures.test_continuing_after_an_unanswered_prompt` |
+| Keeps approvals and memories | `DERRICK.md` approved in 0.1 | Still used without asking | Changed text is asked about again | 0 | — | Yes | `TestExistingUser`, `TestInstructions`, `TestMemory` |
+| Keys in the old file | `~/.config/derrick/.env` | Still used, with a warning; `derrick auth migrate` moves them | Moved only once the keychain has them | 0 | — | Rest of the file kept | `TestExistingUser`, `TestAuth.test_migrate` |
+| Newer database | after going back a version | Refused, with the reason | File left byte for byte | 1 | — | Yes | `TestUpgrade.test_newer_is_refused_and_left` |
+
+### Security-conscious user
+
+| Step | Input | Expected | Security | Exit | Retried | State kept | Tests |
+|---|---|---|---|---|---|---|---|
+| Uses environment variables | `TEST_KEY=…` | Used before the keychain, and never saved | Commands can't see it | 0 | — | — | `TestSecurityConsciousUser`, `test_credentials.py` |
+| Uses the keychain | `derrick auth login` | Kept there only; no plain-text fallback | Refused without a secure keychain | 0 or 1 | — | — | `TestSetup.test_without_a_keychain`, `test_credentials.py` |
+| Refuses a sensitive read | model reads `prod.yaml` | Asked every time; refused | Contents never reach the provider | — | No | — | `TestSecurityConsciousUser`, `TestSensitiveFiles` |
+| Refuses a command | model runs a command | Asked about; refused; not run | — | — | No | — | `TestSecurityConsciousUser`, `TestPermission.test_refused` |
+| Inspects the audit log | `derrick audit` | Each action, who decided, and the result | No file contents or output; secrets removed; control codes shown | 0 | — | — | `TestSecurityConsciousUser`, `TestAudit` |
+| Restores a checkpoint | `/undo` | Files put back, after asking | Never outside the project; never `.git` or secrets | 0 | — | Later changes kept unless agreed | `TestSecurityConsciousUser`, `TestUndo`, `test_undo.py` |
+
+### Automation user
+
+| Step | Input | Expected | Security | Exit | Retried | State kept | Tests |
+|---|---|---|---|---|---|---|---|
+| Runs a task | `derrick run --yes "…"` | Answer on standard output, progress on standard error | — | 0 | — | Conversation saved | `TestAutomationUser`, `TestRun` |
+| Keys from the environment | `TEST_KEY=…` | Used | Never shown or saved | 0 | — | — | `TestAutomationUser` |
+| Missing settings or key | none | Says what to do | — | 1 | No | — | `test_problems_have_exit_codes` |
+| Provider refuses the key | 401 | Says how to check keys | — | 1 | No | — | `test_problems_have_exit_codes` |
+| Provider down | 503 | Says to try later | — | 1 | Yes, 5 times | — | `test_problems_have_exit_codes` |
+| Quota used up, unknown model | 402, 404 | Says what to do | — | 1 | No | — | `TestRun.test_provider_problems_say_what_to_do` |
+| Without permission | a command, without `--allow run_command` | Not run; says how to allow it | `--yes` never covers commands, memory, secrets, or what can't be undone | 3 | No | — | `TestAutomationUser`, `TestRun` |
+| With permission | `--allow run_command` | Runs, in the sandbox | — | 0 | — | Undo possible | `TestAutomationUser` |
+| Wrong usage | unknown option, empty prompt, unknown tool | Says what's wrong | — | 2 or 1 | No | — | `test_problems_have_exit_codes`, `TestRun.test_mistakes` |
+| Interrupted | Ctrl+C (SIGINT) | Stops at once | Commands it started are killed | 130 | No | Works afterwards | `TestAutomationUser.test_interrupted`, `test_sandbox.py` |
+
+### Failure recovery
+
+| Step | Input | Expected | Security | Exit | Retried | State kept | Tests |
+|---|---|---|---|---|---|---|---|
+| Stream breaks before anything arrives | dropped connection | Retried by itself | — | 0 | Yes | Yes | `TestFailureRecovery`, `test_providers.py` |
+| Stream breaks partway | dropped after some text | Error, with what to do | — | 1 | No: part may have been shown | Conversation kept, except the failed prompt | `TestFailureRecovery` |
+| Model call fails after tools ran | provider error | Error | Tools never run twice | 1 | No | Tool results kept; can continue | `TestProviderFailures` |
+| User cancels | Ctrl+C or Esc | Stops; tools stopped | Commands killed | — | No | Conversation kept | `TestInterrupting`, `test_cancelled_task_is_saved` |
+| Command fails partway | `…; exit 3` | Reported as failed | — | — | No | What it changed can be undone | `TestFailureRecovery.test_command_fails_halfway` |
+| Derrick is killed | SIGKILL | — | — | — | — | Conversation up to the last step; undo works, and treats unclear changes as conflicts | `TestFailureRecovery.test_killed_in_the_middle`, `TestSessions.test_survives_being_killed`, `test_undo.py::test_killed_during_an_operation` |
+| Undo finds a conflict | file changed since | Asks; keeps the later change unless agreed | — | — | — | Yes | `TestUndo.test_conflict`, `test_undo.py` |
+| Database busy | another process holds it | Waits 5 seconds, then says so | Never deleted or replaced | 1 | Next time | Yes | `TestFailureRecovery.test_database_busy_for_a_while`, `TestBusy` |
+| Database damaged | not a database | Says so, and how to keep it | Never deleted, replaced or upgraded | 1 | No | File unchanged | `TestDamagedDatabase`, `TestDamaged` |
+| Disk full | can't save | Says so | — | 1 | No | What was saved before | `test_saving_can_fail_without_losing_what_was_saved` |
+
+## Security regressions
+
+| What must hold | Tests |
+|---|---|
+| API keys are never in a plain file, output, a saved conversation, the audit log or an error | `test_credentials.py`, `TestSetup.test_with_a_key`, `TestAuth.test_status_never_shows_keys`, `TestRun.test_the_users_own_key_is_never_sent`, `TestOthers.test_config_shows_no_keys` |
+| Secrets in files, prompts and answers are removed | `test_secrets.py`, `test_secret_protection.py`, `TestRun.test_secrets_in_the_prompt_are_neither_sent_nor_saved` |
+| Files that hold secrets are never read, and look empty to commands | `test_secret_protection.py` |
+| Secrets in Git history stay hidden | `test_code_tools.py::test_committed_secrets_stay_hidden`, `test_secret_protection.py::test_git_tool_cannot_show_a_file_by_its_hash` |
+| Paths and links can't reach outside the project | `test_workspace.py::TestEscapes`, `test_undo.py` (links), `test_code_tools.py::test_outside`, `test_secret_protection.py::test_hard_link` |
+| Permissions can't be bypassed, and some are always asked about | `test_permissions.py`, `TestPermission`, `TestCommands.test_every_new_command_is_asked_about` |
+| `--yes` doesn't cover commands, memory, secrets or what can't be undone | `TestRun` |
+| No sandbox means no commands | `test_execution.py::test_no_sandbox_means_no_terminal` |
+| The sandbox has no network, home directory or `.git`, and has limits | `test_sandbox.py` |
+| Hostile text can't disguise what is asked or shown | `TestHostileText`, `TestAudit.test_what_a_model_wrote_is_shown_safely` |
+| Undo never changes what it shouldn't | `test_undo.py` |
+| Unapproved project instructions are never used | `TestInstructions`, `TestRun.test_unapproved_instructions` |
+| Secret removal can't be made slow by hostile input | `test_secrets.py::TestSpeed` |
+| The private logo and other private files are never packaged | `test_package.py::test_nothing_private_is_published` |
+
+## Live tests
+
+They call a real model with the developer's own keys, so may cost money; use a free model. Models
+vary, so a failure may not be Derrick's: try again before suspecting it.
+
+```bash
+DERRICK_LIVE_MODEL=groq/openai/gpt-oss-20b uv run pytest -m live
+```
+
+They check that a model answers, that a real task changes a file and can be undone, that a command
+without permission is never run whatever the model does, and that no key is saved.
+
+## Not tested automatically
+
+- **Windows through WSL2.** No CI runner offers WSL2. Before a release, on a Windows machine with
+  WSL2: install as [the guide](docs/installation.md) says, then run `derrick doctor`, a chat that
+  edits a file and runs a command, `/undo`, and `derrick run` with an environment variable key.
+- **Linux on ARM64**, and distributions other than Ubuntu.
+- **A real keychain.** Tests use a fake one, so that they never touch the developer's. The real
+  one is checked by hand with `derrick auth login` and `derrick auth status`.
+- **Real providers in CI**, by design.

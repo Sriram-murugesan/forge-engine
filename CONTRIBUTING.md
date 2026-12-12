@@ -42,6 +42,7 @@ To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
   Tests use a fake keychain (`tests/fake_keyring.py`), so never touch yours.
 
 **Tests**
+- [TESTING.md](TESTING.md) says what is tested, and where. Keep it up to date.
 - Every change in behavior needs a test. Bug fixes need one that failed before the fix.
 - Unit tests go in `tests/unit`. Tests that cross modules or processes go in
   `tests/integration`, and full user journeys in `tests/e2e`. Create these when needed.

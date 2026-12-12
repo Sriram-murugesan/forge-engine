@@ -113,8 +113,10 @@ the user can read the database. Each belongs to one kind of interface, so a conv
 page influenced can't continue in the terminal.
 
 If a model call fails after tools have run, their results are already saved, and continuing the
-conversation carries on from them. A retried model call never runs a tool again: tools only run once
-a complete response has arrived.
+conversation carries on from them. A prompt that got no answer isn't saved, and isn't shown to the
+model again, since it may be why the task failed. Version 0.1 did save such prompts. They are kept,
+so that positions in memory match those in the database, but aren't shown to the model either. A
+retried model call never runs a tool again: tools only run once a complete response has arrived.
 
 ### The database
 
@@ -252,6 +254,7 @@ What undoing does **not** do:
 
 `~/.local/share/derrick/derrick.db` records each call's arguments, decision and result, but not its
 output. Arguments can include file contents, so only the user can read the file.
+`derrick audit` shows it, each call summarized in a line.
 
 ## Calling models
 

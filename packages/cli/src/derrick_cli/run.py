@@ -1,11 +1,13 @@
 """Doing one task, without a conversation."""
 
 from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 
 from derrick_engine.contracts import (
     AgentEvent,
     ContextShortened,
+    ExecutionStatus,
     ModelCallFailed,
     ModelRef,
     Permission,
@@ -28,6 +30,14 @@ from derrick_cli.terminal import Terminal
 from derrick_cli.text import warn_if_secret
 
 
+@dataclass
+class Outcome:
+    answer: str | None
+    """None if the task failed."""
+    refused: int = 0
+    """How many of the model's actions weren't allowed. If any, the task may not be done."""
+
+
 async def run_task(
     engine: Engine,
     terminal: Terminal,
@@ -36,18 +46,19 @@ async def run_task(
     model: ModelRef,
     workspace: Path | None,
     allowed: Collection[str],
-) -> str | None:
-    """Return the answer, or None if the task failed. Progress goes to the terminal.
+) -> Outcome:
+    """Do the task. Progress goes to the terminal.
 
     Nobody is there to ask, so only tools in `allowed` may do what needs permission, and only
     if it can be undone.
     """
     warn_if_secret(terminal, prompt)
     session_id = new_id()
-    answer = await _follow(engine, terminal, prompt, model, workspace, allowed, session_id)
+    outcome = Outcome(None)
+    await _follow(engine, terminal, prompt, model, workspace, allowed, session_id, outcome)
     if workspace is not None:
         await _report_changes(engine, terminal, workspace, session_id)
-    return answer
+    return outcome
 
 
 async def _report_changes(
@@ -70,7 +81,8 @@ async def _follow(
     workspace: Path | None,
     allowed: Collection[str],
     session_id: str,
-) -> str | None:
+    outcome: Outcome,
+) -> None:
     with engine.runtime.subscribe() as events:
         engine.runtime.send(
             StartTask(
@@ -100,16 +112,19 @@ async def _follow(
                             decision=decision,
                         )
                     )
+                case ToolExecutionFinished() if event.result.status is ExecutionStatus.DENIED:
+                    outcome.refused += 1  # asked about above, or denied by the config
+                    _report(event, terminal)
                 case TaskCompleted():
-                    return event.text
+                    outcome.answer = event.text
+                    return
                 case TaskFailed():
                     terminal.error(with_hint(event.message, event.provider_error))
-                    return None
+                    return
                 case TaskCancelled():
-                    return None
+                    return
                 case _:
                     _report(event, terminal)
-    return None
 
 
 def _report(event: AgentEvent, terminal: Terminal) -> None:

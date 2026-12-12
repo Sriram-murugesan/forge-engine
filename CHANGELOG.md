@@ -34,7 +34,9 @@ The first public release.
   can't pass, conversations kept when a provider or the disk fails, and safe upgrades of the
   database, which is copied first and never deleted.
 - **`derrick doctor`**, which checks the setup and says how to fix what's wrong.
-- An audit log of every action, and whether it was allowed.
+- An audit log of every action, and whether it was allowed, shown by `derrick audit`.
+- Exit codes for scripts: `derrick run` exits with 3 when something the model tried was refused,
+  so the task may not be done.
 
 ### Platforms
 
@@ -47,3 +49,5 @@ native Windows.
   warning. `derrick auth migrate` moves them to the keychain.
 - `derrick init` is now `derrick setup`. The old name still works.
 - The database is upgraded on first use, after a copy is saved next to it.
+- A conversation from a development version whose last message got no answer now continues
+  correctly. Before, the next message was not saved.

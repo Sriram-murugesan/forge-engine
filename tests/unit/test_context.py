@@ -6,6 +6,7 @@ from derrick_engine.contracts import (
     AssistantMessage,
     ExecutionResult,
     FinishReason,
+    Message,
     ModelResponse,
     ToolCall,
     ToolMessage,
@@ -89,6 +90,24 @@ class TestEndTask:
         conversation.add_prompt("two")
         conversation.end_task()
         assert len(conversation.messages) == 2
+
+    def test_saved_unanswered_prompt_is_kept_but_not_shown(self) -> None:
+        """Version 0.1 saved prompts that got no answer. Positions must match what is saved."""
+        saved: list[Message] = [
+            UserMessage(content="one"),
+            AssistantMessage(content="ok"),
+            UserMessage(content="never answered"),
+        ]
+        conversation = Conversation(saved)
+        assert conversation.messages == tuple(saved)
+        conversation.add_prompt("two")
+        assert [m.content for m in conversation.messages][-2:] == ["never answered", "two"]
+        assert [m.content for m in conversation.visible] == ["one", "ok", "two"]
+        assert "never answered" not in conversation.transcript(4, 10_000)
+
+        conversation.add_response(response(text="done"))
+        again = Conversation(conversation.messages)  # as when continued later
+        assert [m.content for m in again.visible] == ["one", "ok", "two", "done"]
 
     def test_finished_task_is_kept(self) -> None:
         conversation = Conversation()
