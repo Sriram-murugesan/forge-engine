@@ -1,13 +1,14 @@
 """Making checkpoints, and finding what has changed since."""
 
 import asyncio
+import fcntl
 import hashlib
 import json
 import logging
 import os
 import time
-from collections.abc import Sequence
-from contextlib import suppress
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
@@ -54,8 +55,15 @@ class Checkpoints:
     """
 
     def __init__(
-        self, database: Database, limits: CheckpointSettings, directory: Path | None = None
+        self,
+        database: Database,
+        limits: CheckpointSettings,
+        directory: Path | None = None,
+        *,
+        share_sensitive: bool = False,
     ) -> None:
+        """`share_sensitive` must match the sandbox's, or secrets could be copied needlessly."""
+        self._hide_sensitive = not share_sensitive
         self._records = Records(database)
         self._limits = limits
         self._directory = directory or data_dir() / "checkpoints"
@@ -64,9 +72,31 @@ class Checkpoints:
         self._locks: dict[Path, asyncio.Lock] = {}
         self._tidied = False
 
-    def lock(self, workspace: Workspace) -> asyncio.Lock:
-        """Otherwise one operation's changes could be taken for another's."""
-        return self._locks.setdefault(workspace.root, asyncio.Lock())
+    @asynccontextmanager
+    async def lock(self, workspace: Workspace) -> AsyncIterator[None]:
+        """Otherwise one operation's changes could be taken for another's.
+
+        Also keeps out other Derrick processes, which have their own `Checkpoints`. It waits for
+        them, and stops waiting if cancelled. Raises `CheckpointError`.
+        """
+        async with self._locks.setdefault(workspace.root, asyncio.Lock()):
+            name = hashlib.sha256(os.fsencode(workspace.root)).hexdigest()
+            try:
+                descriptor = await asyncio.to_thread(_open_lock, self._directory / "locks" / name)
+            except OSError as exc:
+                raise CheckpointError(
+                    f"the project couldn't be locked: {exc.strerror or type(exc).__name__}"
+                ) from None
+            try:
+                while True:
+                    try:
+                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        await asyncio.sleep(0.05)
+                yield
+            finally:
+                os.close(descriptor)  # which unlocks it
 
     async def problem(self, workspace: Workspace, paths: Sequence[str] | None) -> str | None:
         """Why an operation couldn't be undone, if so."""
@@ -145,7 +175,9 @@ class Checkpoints:
         measure = Measure(self._limits)
         tree = Tree(workspace)
         if paths is None:
-            tree.scan(measure, hidden=find_hidden(workspace), strict=True)
+            tree.scan(
+                measure, hidden=find_hidden(workspace, sensitive=self._hide_sensitive), strict=True
+            )
         else:
             for path in paths:
                 try:
@@ -171,7 +203,7 @@ class Checkpoints:
     def _save_all(self, checkpoint: Checkpoint, workspace: Workspace) -> None:
         root = workspace.root
         read = Save(self._limits, self._load_known(root), self.contents)
-        hidden = find_hidden(workspace)
+        hidden = find_hidden(workspace, sensitive=self._hide_sensitive)
         files = Tree(workspace).scan(read, hidden=hidden, strict=True)
         snapshot = _Snapshot(files=files, hidden=hidden)
         _write(self._snapshot_path(checkpoint), snapshot.model_dump_json())
@@ -194,7 +226,7 @@ class Checkpoints:
         except (OSError, ValidationError):
             raise CheckpointError("the saved list of files is missing or damaged") from None
         read = Identify(self._limits if limited else None, self._load_known(workspace.root))
-        hidden = snapshot.hidden | find_hidden(workspace)
+        hidden = snapshot.hidden | find_hidden(workspace, sensitive=self._hide_sensitive)
         before, after = snapshot.files, Tree(workspace).scan(read, hidden=hidden, strict=False)
         self._known[workspace.root] = read.known
         return [
@@ -267,3 +299,8 @@ def _write(path: Path, text: str) -> None:
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+
+
+def _open_lock(path: Path) -> int:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)

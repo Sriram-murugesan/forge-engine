@@ -46,7 +46,7 @@ from derrick_cli.markdown import MarkdownStream
 from derrick_cli.models import UsageError, parse_model
 from derrick_cli.permission import ask_permission, summarize
 from derrick_cli.terminal import Terminal, no_echo
-from derrick_cli.text import clean
+from derrick_cli.text import clean, warn_if_secret
 from derrick_cli.undo import undo
 
 COMMANDS = {
@@ -271,6 +271,7 @@ class Chat:
         except (KeyboardInterrupt, EOFError):
             self._terminal.say("Stopped.", "yellow")
             return
+        warn_if_secret(self._terminal, text)
         with no_echo(), self._engine.runtime.subscribe() as events:
             try:
                 self._engine.runtime.send(

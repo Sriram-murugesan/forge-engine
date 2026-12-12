@@ -19,7 +19,7 @@ from derrick_engine.memory import MemoryStore
 from derrick_engine.permissions import PermissionManager
 from derrick_engine.providers import ModelRouter, create_router
 from derrick_engine.runtime import AgentRuntime
-from derrick_engine.sandbox import Sandbox
+from derrick_engine.sandbox import Sandbox, remember_secrets
 from derrick_engine.sessions import SessionStore
 from derrick_engine.storage import AuditLog, Database
 from derrick_engine.tools import ToolRegistry
@@ -69,6 +69,7 @@ async def try_provider(
     keys = load_api_keys(config)
     if key is not None and (name := key_names(config).get(provider)):
         keys = keys | {name: key}
+    remember_secrets(key.get_secret_value() for key in keys.values())
     async with create_router(config, keys) as router:
         return await router.list_models(provider)
 
@@ -80,14 +81,18 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
     Raises `ConfigError` or `StorageError` if it can't start.
     """
     permissions = PermissionManager(config.permissions)
+    share_sensitive = (
+        permissions.permission_rule(Permission.FILESYSTEM_SENSITIVE) is PermissionRule.ALLOW
+    )
     sandbox = await Sandbox.detect(
         config.sandbox.programs,
         share_git=config.sandbox.share_git,
-        share_sensitive=permissions.permission_rule(Permission.FILESYSTEM_SENSITIVE)
-        is PermissionRule.ALLOW,
+        share_sensitive=share_sensitive,
     )
+    keys = load_api_keys(config)
+    remember_secrets(key.get_secret_value() for key in keys.values())
     async with (
-        create_router(config, load_api_keys(config)) as models,
+        create_router(config, keys) as models,
         await Database.open() as database,
     ):
         approvals = await InstructionApprovals.load(database)
@@ -95,7 +100,7 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
         memory = MemoryStore(database)
         tools = create_tools(sandbox, memory)
         audit = AuditLog(database)
-        checkpoints = Checkpoints(database, config.checkpoints)
+        checkpoints = Checkpoints(database, config.checkpoints, share_sensitive=share_sensitive)
         executor = ExecutionManager(
             registry=tools, permissions=permissions, audit=audit, checkpoints=checkpoints
         )

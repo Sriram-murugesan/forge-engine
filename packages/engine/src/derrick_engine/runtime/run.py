@@ -47,6 +47,7 @@ from derrick_engine.contracts import (
 from derrick_engine.instructions import load_summary_instructions, load_system_message
 from derrick_engine.memory import MemoryStore
 from derrick_engine.providers import ModelRouter
+from derrick_engine.sandbox import remove_secrets
 
 # How many times in a row to try again when a model produces something unusable.
 MAX_MODEL_MISTAKES = 2
@@ -224,7 +225,9 @@ class TaskRun:
                 ProviderErrorKind.INVALID_RESPONSE, "the model gave an empty response"
             )
         self.emit(ModelCallCompleted, iteration=iteration, usage=response.usage)
-        return response
+        # Before it's saved or shown as the answer. Streamed text can't be cleaned, as a
+        # secret may be split between pieces, but the model is never shown a recognized one.
+        return response.model_copy(update={"text": remove_secrets(response.text)})
 
     async def _summarize(self, transcript: str) -> str:
         """Have the model summarize, or say that it couldn't."""

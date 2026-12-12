@@ -1,7 +1,13 @@
 from pathlib import Path, PurePath
 
 import pytest
-from derrick_engine.sandbox import REMOVED, Workspace, WorkspaceError, remove_secrets
+from derrick_engine.sandbox import (
+    REMOVED,
+    Workspace,
+    WorkspaceError,
+    remember_secrets,
+    remove_secrets,
+)
 from derrick_engine.sandbox.secrets import is_secret_file, is_sensitive_path
 
 
@@ -162,3 +168,45 @@ class TestOtherNames:
         (tmp_path / "id").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n")
         with pytest.raises(WorkspaceError, match="secrets"):
             Workspace(tmp_path).read("id", 100)
+
+
+class TestMoreSecrets:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "ya29.a0AfH6SMBx3kd8Q2wLzT9vJ4mN0pQr",
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N",
+            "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",
+            "rk_live_51H8xQ2eZvKYlo2C0aBcDeFgHiJk",
+            "shpat_0123456789abcdef0123456789abcdef",
+            "hvs.CAESIJ3kd8Q2wLzT9vJ4mN0pQrStUvWxYz",
+            "Authorization: Bearer 3kd8Q2wLzT9vJ4mN0pQrSt",
+            "client = Client('9fK3xQ7vL2mN8pR4tW6yB1cD5hJ0')",
+        ],
+    )
+    def test_removed(self, text: str) -> None:
+        cleaned = remove_secrets(text)
+        assert REMOVED in cleaned
+        assert not any(len(word) > 15 and word in text for word in cleaned.split())
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "class _V2BeforeAfterOrPlainValidatorType: ...",
+            "def test_files_that_may_hold_secrets_are_not_copied(): ...",
+            "commit 3036795a1b2c3d4e5f60718293a4b5c6d7e8f901",
+            "id = 123e4567-e89b-12d3-a456-426614174000",
+            "warnings.warn(PydanticDeprecatedSince210)",
+            "https://github.com/Sriram-murugesan/forge-engine/pull/4",
+            "CONSTANT_NAME_WITH_NUMBERS_2024_V2",
+            "def fetchUserAccount2024Handler(): ...",
+            "class AbstractBaseRepository2Impl99: ...",
+        ],
+    )
+    def test_ordinary_text_is_kept(self, text: str) -> None:
+        assert remove_secrets(text) == text
+
+    def test_known_secrets_anywhere(self) -> None:
+        remember_secrets(["plainkeyvalue99", "short"])
+        assert remove_secrets("x=plainkeyvalue99;") == f"x={REMOVED};"
+        assert remove_secrets("too short to matter") == "too short to matter"

@@ -24,6 +24,7 @@ from derrick_engine.host import Engine, UndoError
 
 from derrick_cli.permission import summarize
 from derrick_cli.terminal import Terminal
+from derrick_cli.text import warn_if_secret
 
 
 async def run_task(
@@ -40,6 +41,7 @@ async def run_task(
     Nobody is there to ask, so only tools in `allowed` may do what needs permission, and only
     if it can be undone.
     """
+    warn_if_secret(terminal, prompt)
     session_id = new_id()
     answer = await _follow(engine, terminal, prompt, model, workspace, allowed, session_id)
     if workspace is not None:

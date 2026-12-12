@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-derrick = "derrick_cli.main:main"
+derrick = "derrick_cli.start:main"
 
 [tool.uv.sources]
 derrick-engine = { workspace = true }

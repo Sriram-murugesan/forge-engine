@@ -175,31 +175,34 @@ class Undo:
             workspace = await asyncio.to_thread(self._open, plan.checkpoint.workspace)
         except WorkspaceError as exc:
             raise UndoError(str(exc)) from None
-        async with self._checkpoints.lock(workspace):
-            entry = self._audit_entry(plan, overwrite)
-            try:
-                await self._audit.record_decision(entry)
-            except Exception as exc:
-                raise UndoError(
-                    f"it can't be recorded in the audit log ({type(exc).__name__}), "
-                    "so nothing was changed"
-                ) from exc
-            result = await asyncio.to_thread(self._restore, plan, workspace, overwrite)
-            problems = len(result.failed)
-            outcome = ExecutionResult(
-                call_id=plan.checkpoint.id,
-                tool_name="undo",
-                status=ExecutionStatus.ERROR if problems else ExecutionStatus.SUCCESS,
-                error=f"{problems} of {len(plan.files)} files failed" if problems else None,
-                duration_seconds=monotonic() - start,
-            )
-            try:
-                await self._record(plan, dict(result.failed), {path for path, _ in result.kept})
-                await self._audit.record_result(entry.id, outcome)
-            except Exception:
-                # Undoing again would find nothing left to do, so this does no harm.
-                logger.exception("Could not record an undo")
-        return result
+        try:
+            async with self._checkpoints.lock(workspace):
+                entry = self._audit_entry(plan, overwrite)
+                try:
+                    await self._audit.record_decision(entry)
+                except Exception as exc:
+                    raise UndoError(
+                        f"it can't be recorded in the audit log ({type(exc).__name__}), "
+                        "so nothing was changed"
+                    ) from exc
+                result = await asyncio.to_thread(self._restore, plan, workspace, overwrite)
+                problems = len(result.failed)
+                outcome = ExecutionResult(
+                    call_id=plan.checkpoint.id,
+                    tool_name="undo",
+                    status=ExecutionStatus.ERROR if problems else ExecutionStatus.SUCCESS,
+                    error=f"{problems} of {len(plan.files)} files failed" if problems else None,
+                    duration_seconds=monotonic() - start,
+                )
+                try:
+                    await self._record(plan, dict(result.failed), {path for path, _ in result.kept})
+                    await self._audit.record_result(entry.id, outcome)
+                except Exception:
+                    # Undoing again would find nothing left to do, so this does no harm.
+                    logger.exception("Could not record an undo")
+            return result
+        except CheckpointError as exc:
+            raise UndoError(str(exc)) from None
 
     def _audit_entry(self, plan: UndoPlan, overwrite: bool) -> AuditEntry:
         checkpoint = plan.checkpoint

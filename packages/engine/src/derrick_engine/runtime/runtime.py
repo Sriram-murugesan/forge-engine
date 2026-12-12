@@ -23,6 +23,7 @@ from derrick_engine.instructions import InstructionError
 from derrick_engine.memory import MemoryProblem, MemoryStore
 from derrick_engine.providers import ModelRouter
 from derrick_engine.runtime.run import TaskRun, TaskStoppedError
+from derrick_engine.sandbox import remove_secrets
 from derrick_engine.sessions import Session, SessionError, SessionStore
 
 logger = logging.getLogger(__name__)
@@ -127,7 +128,8 @@ class AgentRuntime:
 
         task = AgentTask(
             session_id=command.session_id,
-            prompt=command.prompt,
+            # The user may paste a key by mistake. It would be saved, and sent to the provider.
+            prompt=remove_secrets(command.prompt),
             model=command.model,
             origin=self._origin,
             workspace=command.workspace,

@@ -71,6 +71,7 @@ class Derrick:
         *,
         origin: TaskOrigin = TaskOrigin.CLI,
         limits: CheckpointSettings | None = None,
+        share_sensitive: bool = False,
         **rules: str,
     ) -> None:
         names = {name.replace("_", "."): rule for name, rule in rules.items()}
@@ -78,7 +79,9 @@ class Derrick:
         permissions = PermissionManager(config.permissions)
         self.workspace = workspace
         self.audit = AuditLog(database)
-        self.checkpoints = Checkpoints(database, limits or config.checkpoints)
+        self.checkpoints = Checkpoints(
+            database, limits or config.checkpoints, share_sensitive=share_sensitive
+        )
         self.manager = ExecutionManager(
             registry=create_tools(sandbox),
             permissions=permissions,
@@ -370,6 +373,31 @@ class TestCommands:
         for path in saved.rglob("*"):
             assert path.is_dir() or b"hunter2" not in path.read_bytes()
 
+    async def test_files_that_may_hold_secrets_are_not_copied(
+        self, terminal: Derrick, private_home: Path
+    ) -> None:
+        """Commands see them as empty, so can't change them, so a copy isn't needed."""
+        (terminal.workspace / "prod.yaml").write_text("password: hunter2-horse\n")
+        (terminal.workspace / "a").write_text("a")
+        await terminal.command("echo changed > a")
+        await terminal.undo_latest()
+        assert (terminal.workspace / "a").read_text() == "a"
+        assert (terminal.workspace / "prod.yaml").read_text() == "password: hunter2-horse\n"
+        for path in (private_home / ".local/share/derrick").rglob("*"):
+            assert path.is_dir() or b"hunter2" not in path.read_bytes()
+
+    async def test_shared_files_that_may_hold_secrets_are_copied(
+        self, database: Database, workspace: Path
+    ) -> None:
+        """If the user lets commands see them, commands can change them, so undo needs a copy."""
+        sandbox = await Sandbox.detect(share_sensitive=True)
+        assert sandbox is not None
+        terminal = Derrick(database, workspace, sandbox, share_sensitive=True)
+        (workspace / "prod.yaml").write_text("password: hunter2-horse\n")
+        await terminal.command("echo replaced > prod.yaml")
+        await terminal.undo_latest()
+        assert (workspace / "prod.yaml").read_text() == "password: hunter2-horse\n"
+
     async def test_copies_are_private(self, terminal: Derrick, private_home: Path) -> None:
         (terminal.workspace / "a").write_text("x")
         await terminal.command("rm a")
@@ -390,6 +418,45 @@ class TestCommands:
         await terminal.command("mv p q; echo y > b")
         await terminal.undo_latest()
         assert (terminal.workspace / "q/.git/config").read_text() == "x"
+
+
+class TestTwoProcesses:
+    async def test_changes_by_another_are_not_taken_for_a_commands(
+        self, database: Database, workspace: Path, sandbox: Sandbox
+    ) -> None:
+        """Each has its own checkpoints, as two `derrick` processes would."""
+        first = Derrick(database, workspace, sandbox)
+        second = Derrick(database, workspace, sandbox)
+
+        async def write_while_it_runs() -> None:
+            await asyncio.sleep(0.3)
+            await second.write("theirs", "kept")
+
+        await asyncio.gather(first.command("sleep 1; echo x > mine"), write_while_it_runs())
+        plan = await first.undo.preview(workspace)
+        while plan is not None and plan.tool != "run_command":
+            await first.undo.leave(plan)
+            plan = await first.undo.preview(workspace)
+        assert plan is not None
+        assert actions(plan) == {"mine": UndoAction.REMOVE}
+        await first.undo.apply(plan, overwrite=False)
+        assert (workspace / "theirs").read_text() == "kept"
+        assert not (workspace / "mine").exists()
+
+    async def test_waiting_can_be_stopped(
+        self, database: Database, workspace: Path, sandbox: Sandbox
+    ) -> None:
+        first = Derrick(database, workspace, sandbox)
+        second = Derrick(database, workspace, sandbox)
+        running = asyncio.create_task(first.command("sleep 2"))
+        await asyncio.sleep(0.3)
+        waiting = asyncio.create_task(second.write("b", "x"))
+        await asyncio.sleep(0.3)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert not (workspace / "b").exists()
+        await running
 
 
 class TestRestart:
@@ -708,6 +775,20 @@ class TestFailures:
 
 class TestNotRun:
     """Anything that can't be made undoable doesn't run, unless the user says so."""
+
+    async def test_if_the_project_cannot_be_locked(
+        self, derrick: Derrick, private_home: Path
+    ) -> None:
+        (derrick.workspace / "a").write_text("old")
+        locks = private_home / ".local/share/derrick/checkpoints/locks"
+        locks.parent.mkdir(parents=True, exist_ok=True)
+        locks.write_text("not a directory")
+        result = await derrick.call("write_file", path="a", content="new")
+        assert result.status is S.ERROR
+        assert "not run, because the project couldn't be locked" in (result.error or "")
+        assert (derrick.workspace / "a").read_text() == "old"
+        with pytest.raises(UndoError, match="couldn't be locked"):
+            await derrick.undo.preview(derrick.workspace)
 
     async def test_if_the_copy_fails(
         self, derrick: Derrick, monkeypatch: pytest.MonkeyPatch

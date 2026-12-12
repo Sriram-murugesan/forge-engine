@@ -40,10 +40,15 @@ class Found:
     """Files that may hold secrets, which commands see only if the user allows it."""
     secret_identities: frozenset[Identity] = frozenset()
 
-    def hidden(self) -> frozenset[Identity]:
-        """What commands can't change, by identity, so that it's recognized if moved."""
+    def hidden(self, *, sensitive: bool = True) -> frozenset[Identity]:
+        """What commands can't change, by identity, so that it's recognized if moved.
+
+        `sensitive` includes files whose names suggest secrets, which commands see as empty
+        unless the user has allowed them.
+        """
         found: set[Identity] = set()
-        for path in (*self.protected, *self.secret_files, *self.secret_directories):
+        also = self.sensitive_files if sensitive else ()
+        for path in (*self.protected, *self.secret_files, *self.secret_directories, *also):
             try:
                 info = path.lstat()
             except FileNotFoundError:

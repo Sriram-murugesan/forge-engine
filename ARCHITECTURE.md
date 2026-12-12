@@ -209,7 +209,13 @@ Contents no longer needed are removed after a day.
    Undoing again tries those again.
 
 It never follows links, so can't reach outside the workspace. It never touches `.git`, `DERRICK.md` or
-files that hold secrets, which are never copied either.
+files that hold secrets, which are never copied either. Nor are sensitive files when a command runs,
+since commands see them as empty, unless the config lets commands see them.
+
+**Several Derrick processes** in one workspace take turns: each operation, and each undo, holds a lock
+on the workspace (a file lock in the checkpoints directory). Otherwise one's changes could be taken for
+another's command's, and undone with it. Waiting can be cancelled, and if the lock can't be made the
+operation doesn't run.
 
 If Derrick is killed during an operation, it can't tell that operation's changes from anyone else's.
 Undoing then treats all of them as conflicts.
@@ -217,10 +223,10 @@ Undoing then treats all of them as conflicts.
 What undoing does **not** do:
 
 - Make commands safe. It can't undo anything but changes to files in the workspace.
-- Tell who changed a file. A file the user edits while a command runs counts as changed by the command.
+- Tell who changed a file. A file the user, or any program but Derrick, edits while a command runs
+  counts as changed by the command.
 - Put back owners, modification times or extended attributes. Permissions are put back.
 - Undo `.git`, or files that hold secrets, if a command moved the directory they are in.
-- Coordinate with other Derrick processes working in the same directory at the same time.
 - Hide secrets that Derrick doesn't recognize. Checkpoints copy those, like any file.
 
 ### Audit log
@@ -340,20 +346,35 @@ What it does **not** do:
 | **Sensitive**: the name suggests secrets, in a settings file | `prod.yaml`, `credentials/`, `db_password`, anything in `.git` | Read only with permission, asked every time | Look empty, unless the config says `filesystem.sensitive: allow`. The `git` tool leaves out their changes |
 | **Ordinary** | Everything else | As usual | As usual |
 
-Whatever is read, Derrick removes what looks like a secret before the model, the audit log or an error
-message sees it: well-known kinds of key, passwords in URLs, settings named like secrets
-(`password: x`, `"api_key": "x"`), and long base64 such as the lines of a private key.
+Whatever is read, Derrick removes what looks like a secret before the model, the audit log, a saved
+session or an error message sees it:
 
-It can't catch everything:
+- the user's own API keys, exactly, wherever they appear;
+- well-known kinds of key and token, such as OpenAI, Groq, GitHub, AWS, Google, Slack, Stripe and JSON
+  web tokens, and `Bearer` tokens;
+- passwords in URLs, and settings named like secrets (`password: x`, `"api_key": "x"`);
+- long base64, such as the lines of a private key;
+- other random-looking tokens of 24 characters or more. Words, even run together as names in code, are
+  left. On 5,000 files of code this caught about 80% of random tokens, and mistook 7 names for one.
 
-- A secret in an ordinary file, under an ordinary name (`login: x`) and in no well-known format.
-  Once a sensitive file has been allowed, those reach the model.
+The same applies to what the user types, which is cleaned before it is saved or sent (the terminal
+says so), and to the model's answers before they are saved. The file tools refuse to write the
+placeholder back into a file, so a removed secret is never lost.
+
+It can't catch everything. What is missed reaches the model and the saved session:
+
+- A secret that looks like ordinary text, under an ordinary name (`login: hunter2`).
+- About one in five random tokens, and shorter ones.
 - A hard link to a secret file outside the workspace.
-- Secrets in files Derrick wrote out itself, such as test output.
-- What the user's own approved commands print, if they put secrets in an unrecognized form.
+- Streamed text as it appears on screen, as a secret could be split between pieces. The model has
+  never been shown a recognized one, so could only repeat one it wasn't shown.
 
-If it isn't available, tools that run code stay disabled. macOS and Windows
-therefore have no terminal tools until a sandbox is added for them.
+If it isn't available, tools that run code stay disabled.
+
+**Platforms.** Derrick needs Linux: bubblewrap, and the system calls that keep file tools and undo inside
+the workspace. On Windows it runs inside WSL2. `derrick` checks the platform before loading anything
+else, and on macOS or native Windows stops with an explanation rather than running with weaker
+protection.
 
 Some Linux systems restrict the user namespaces bubblewrap needs, so `derrick doctor` must test
 that it really works, not just that it is installed.

@@ -239,12 +239,13 @@ class Sandbox:
         return [*arguments, "--remount-ro", "/", "--chdir", root, "--", *self.limits.inner]
 
 
-def find_hidden(workspace: Workspace) -> frozenset[Identity]:
+def find_hidden(workspace: Workspace, *, sensitive: bool = True) -> frozenset[Identity]:
     """What commands can't change: secrets, and what could run outside the sandbox.
 
-    Identified by device and inode, so that they're recognized if a directory is renamed.
+    `sensitive` must match the sandbox's `share_sensitive`, inverted. Identified by device and
+    inode, so that they're recognized if a directory is renamed.
     """
-    return scan(workspace.root).hidden()
+    return scan(workspace.root).hidden(sensitive=sensitive)
 
 
 @contextmanager

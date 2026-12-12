@@ -8,6 +8,7 @@ from derrick_engine.sandbox.secrets import (
     REMOVED,
     SECRET_PATTERNS,
     is_sensitive_path,
+    remember_secrets,
     remove_secrets,
 )
 from derrick_engine.sandbox.tree import Entry, Read, Tree
@@ -26,6 +27,7 @@ __all__ = [
     "WorkspaceError",
     "find_hidden",
     "is_sensitive_path",
+    "remember_secrets",
     "remove_secrets",
     "replace_text",
 ]

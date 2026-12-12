@@ -229,6 +229,8 @@ class ExecutionManager:
                     await _finish(
                         checkpoints.finish(checkpoint, workspace, interrupted=interrupted)
                     )
+        except CheckpointError as exc:  # from locking; the rest are handled above
+            return {"status": ExecutionStatus.ERROR, "error": f"not run, because {exc}"}
         finally:
             run.close()  # in case it never started
 

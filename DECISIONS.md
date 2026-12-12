@@ -202,6 +202,23 @@ accepts it. The old `.env` file is still read, so upgrading breaks nothing, with
 ## 049: `derrick setup` replaces `derrick init`
 It matches what the command does. `init` still works, hidden from help.
 
+## 050: Derrick processes take turns in a workspace
+A command's checkpoint compares the whole workspace before and after. A second Derrick writing a file
+meanwhile would have that file undone with the command, without a warning. A file lock per workspace
+makes them wait for each other. The user's own edits can't be locked out, which is documented.
+
+## 051: Linux only, with Windows through WSL2
+The sandbox and the safe file handling rely on Linux. Supporting other systems natively means new
+security-critical code that can't be tested here, so 1.0 refuses to start on them, and points Windows
+users to WSL2. Native Windows is planned for later.
+
+## 052: Secrets are removed from prompts, answers and random-looking tokens
+A user may paste a key into a chat. It would be saved, and sent to the provider. Derrick also knows
+the user's own keys exactly, so removes them wherever they appear, whatever they look like. Detecting
+unknown keys by randomness alone mistakes names in code for keys, so a token must also switch between
+upper case, lower case and digits more than words do. This was measured, not guessed, and is still
+not complete, which is documented.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

@@ -1,14 +1,17 @@
 import ast
 import io
 import json
+import sys
 from pathlib import Path
 from typing import Literal
 
 import pytest
+from derrick_cli import start
 from derrick_cli.logo import logo
 from derrick_cli.markdown import MarkdownStream, SafeMarkdown
 from derrick_cli.models import UsageError, parse_model
 from derrick_cli.permission import _describe, summarize
+from derrick_cli.start import unsupported
 from derrick_cli.text import clean
 from derrick_engine.config import Config
 from derrick_engine.contracts import ModelRef, ToolCall
@@ -183,3 +186,23 @@ def test_logo() -> None:
     assert size(draw(122, 50)) > size(draw(122, 16))
     assert draw(60, 50) is None
     assert draw(100, 50, None) is None
+
+
+class TestPlatform:
+    @pytest.mark.parametrize(
+        ("platform", "expected"),
+        [("linux", None), ("win32", "WSL2"), ("darwin", "macOS"), ("freebsd14", "freebsd14")],
+    )
+    def test_only_linux(self, platform: str, expected: str | None) -> None:
+        problem = unsupported(platform)
+        assert problem is None if expected is None else expected in (problem or "")
+
+    def test_stops_before_anything_else(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        with pytest.raises(SystemExit) as stopped:
+            start.main()
+        assert stopped.value.code == 1
+
+    def test_start_imports_nothing_of_derricks(self) -> None:
+        source = Path(start.__file__).read_text()
+        assert set(imported_names(source, "derrick_cli")) == {"sys", "derrick_cli.main"}
