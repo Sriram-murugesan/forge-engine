@@ -52,6 +52,19 @@ To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
 **Documentation**
 - Update it in the same change as the code.
 
+## Releasing
+
+`derrick-engine` and `derrick-cli` are released together, with the same version. Nothing is
+published without the maintainer's approval. Before a release:
+
+1. Set the same `version` in both `packages/*/pyproject.toml`, and the CLI's `derrick-engine==`
+   pin to match. `tests/e2e/test_package.py` checks this.
+2. Run every check above, and the live tests with a free model.
+3. Build: `uv build --package derrick-engine -o dist && uv build --package derrick-cli -o dist`.
+4. Look at what is in each file in `dist/`, and install it in a clean environment:
+   `uv tool install --find-links dist derrick-cli`, then `derrick --version` and `derrick doctor`.
+5. Publish the engine first, then the CLI, to TestPyPI and then PyPI.
+
 ## Pull requests
 
 Keep each to one purpose, and explain what changed and why. Contributions are licensed under

@@ -8,13 +8,32 @@ version = "0.1.0"
 description = "Terminal interface for Derrick"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
+keywords = ["ai", "agent", "coding-assistant", "llm", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development",
+]
 dependencies = [
-    "derrick-engine",
+    "derrick-engine==0.1.0",  # released together; see tests/e2e/test_package.py
     "prompt-toolkit>=3.0.50,<4",
     "rich>=14,<16",
     "typer>=0.20,<1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Sriram-murugesan/forge-engine"
+Documentation = "https://github.com/Sriram-murugesan/forge-engine#readme"
+Issues = "https://github.com/Sriram-murugesan/forge-engine/issues"
 
 [project.scripts]
 derrick = "derrick_cli.start:main"
@@ -24,3 +43,7 @@ derrick-engine = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/derrick_cli"]
+
+[tool.hatch.build]
+# The logo is private and is never published (it isn't in the repository either).
+exclude = ["src/derrick_cli/logo.txt"]

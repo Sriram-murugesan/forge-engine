@@ -118,6 +118,10 @@ commands, Git history, hard links and the audit log.
 setup`, security fixes, reliability, packaging and documentation. Not: routing between models, editor
 or browser integration, MCP or subagents.
 
+**Done:** keys in the keychain and `derrick setup`; security fixes; reliability; packages that build,
+install with `uv tool install derrick-cli` and are checked in CI. **Left:** user documentation, the
+test matrix, and publishing.
+
 **Tests:** fake providers for every failure a provider can cause; damaged, busy, full and older
 databases; install tests of the built packages in a clean environment.
 

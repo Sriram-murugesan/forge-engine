@@ -7,6 +7,7 @@ dependencies = ["derrick-cli", "derrick-engine"]
 
 [dependency-groups]
 dev = [
+    "hatchling>=1.25",
     "mypy>=1.11",
     "pytest>=8.3",
     "ruff>=0.6",

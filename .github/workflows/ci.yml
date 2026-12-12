@@ -16,6 +16,18 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # The packages accept these. "lowest" uses the oldest version of each dependency that
+        # they accept, so that what they claim is tested.
+        include:
+          - python: "3.12"
+          - python: "3.13"
+          - python: "3.14"
+          - python: "3.12"
+            dependencies: lowest
+    name: check (Python ${{ matrix.python }}${{ matrix.dependencies && ', lowest dependencies' || '' }})
     steps:
       # Actions are pinned to commits because tags can be moved.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,8 +44,41 @@ jobs:
           # Memory limits need the user's own systemd.
           sudo loginctl enable-linger "$USER"
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
-      - run: uv sync --locked
+      - run: uv sync --locked --python ${{ matrix.python }}
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
-      - run: uv run pytest
+      - if: ${{ !matrix.dependencies }}
+        run: uv run pytest
+      - name: Test with the oldest dependencies the packages accept
+        if: ${{ matrix.dependencies == 'lowest' }}
+        run: |
+          uv run python tests/lowest_versions.py > "$RUNNER_TEMP/lowest.txt"
+          uv venv --python ${{ matrix.python }} "$RUNNER_TEMP/lowest"
+          VIRTUAL_ENV="$RUNNER_TEMP/lowest" uv pip install -c "$RUNNER_TEMP/lowest.txt" \
+            ./packages/engine ./packages/cli "pytest>=8.3" "hatchling>=1.25"
+          "$RUNNER_TEMP/lowest/bin/python" -m pytest
+
+  package:
+    # Builds what would be published, and installs it the way a user would.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.9"
+      - name: Build both packages
+        run: |
+          uv build --package derrick-engine -o dist
+          uv build --package derrick-cli -o dist
+      - name: Install them as a user would, with nothing from this repository
+        working-directory: ${{ runner.temp }}
+        run: |
+          uv tool install --no-config --find-links "$GITHUB_WORKSPACE/dist" derrick-cli
+          derrick --version
+          derrick --help
+          derrick doctor || true # no model is chosen, so it reports a problem
+          derrick auth status

@@ -235,6 +235,14 @@ Conditions written into a regular expression as look-aheads made it scan a long 
 position. A 100,000 character answer from a model took minutes. Each pattern now finds candidates in
 one pass, and code checks them.
 
+## 056: Two packages, released together, with bounded dependencies
+`derrick-cli` needs exactly the `derrick-engine` of the same version (`==`), because the engine's
+Python interface isn't stable yet and the two are only tested together. Every other dependency has
+an upper bound, so a new major version elsewhere can't break an installed Derrick, and its lower
+bound is tested: CI runs the tests with the oldest version of each that the packages accept. The
+packages say they need Linux, because that is where the sandbox works. A test builds both and checks
+what would be published, so that private files, such as the logo, can't be included by accident.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

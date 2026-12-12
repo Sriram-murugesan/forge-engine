@@ -24,6 +24,7 @@ from derrick_engine.contracts import (
 from derrick_engine.instructions import InstructionApprovals
 from derrick_engine.sessions import SessionError, SessionStore
 from derrick_engine.storage import Database
+from sqlalchemy import event as sqlalchemy_event
 from sqlalchemy import text
 
 from tests.integration.test_runtime import Harness, calls, failure, forever, says
@@ -269,7 +270,14 @@ class TestProviderFailures:
         await Harness(tmp_path, says("one"), sessions=store).run("first")
         async with database.engine.begin() as connection:
             pages = await connection.scalar(text("PRAGMA page_count"))
-            await connection.execute(text(f"PRAGMA max_page_count = {pages}"))
+
+        # The limit is kept by each connection, and some versions of SQLAlchemy open a new one
+        # each time.
+        def full(connection: Any, _: object) -> None:
+            connection.execute(f"PRAGMA max_page_count = {pages}")
+
+        sqlalchemy_event.listen(database.engine.sync_engine, "connect", full)
+        await database.engine.dispose()
         events = await Harness(tmp_path, says("x" * 100_000), sessions=store).run("second")
         assert failure(events) is FailureReason.SESSION
         assert "cannot save" in str(events[-1])
