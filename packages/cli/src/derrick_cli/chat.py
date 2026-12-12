@@ -9,6 +9,7 @@ from derrick_engine.config import ConfigError, set_default_model
 from derrick_engine.contracts import (
     AgentEvent,
     CancelTask,
+    ContextShortened,
     ExecutionResult,
     ExecutionStatus,
     ModelCallCompleted,
@@ -28,29 +29,35 @@ from derrick_engine.contracts import (
     ToolExecutionStarted,
     new_id,
 )
-from derrick_engine.host import Engine
+from derrick_engine.host import Engine, UndoError
 from derrick_engine.instructions import (
     WORKSPACE_FILE,
     InstructionError,
     read_workspace_instructions,
 )
+from derrick_engine.memory import MemoryProblem
 from derrick_engine.runtime import CommandError
 from derrick_engine.sessions import SessionError
 from rich.table import Table
 from rich.text import Text
 
+from derrick_cli.auth import with_hint
 from derrick_cli.input import InputBox, choose, search
 from derrick_cli.markdown import MarkdownStream
 from derrick_cli.models import UsageError, parse_model
 from derrick_cli.permission import ask_permission, summarize
 from derrick_cli.terminal import Terminal, no_echo
-from derrick_cli.text import clean
+from derrick_cli.text import clean, warn_if_secret
+from derrick_cli.undo import undo
 
 COMMANDS = {
     "/help": "show what you can do",
     "/model": "change the model",
     "/new": "start a new conversation",
     "/resume": "go back to an earlier conversation",
+    "/undo": "undo Derrick's last change to your files",
+    "/remember": "remember something about this project",
+    "/memory": "see what Derrick remembers, and remove things",
     "/exit": "leave",
 }
 
@@ -62,6 +69,11 @@ _HELP = [
     ("Alt+Enter", "start a new line"),
 ]
 _OUTPUT_LINES = 8
+# Otherwise the model would think that its change was still there.
+_UNDONE = (
+    "[I used /undo, which put some files back as they were before your changes. "
+    "Read files again before relying on what is in them.]"
+)
 
 
 class Chat:
@@ -81,6 +93,7 @@ class Chat:
         self._session_id = session_id or new_id()
         self._task_id: str | None = None
         self._declined: set[str] = set()
+        self._undone = False
         self._tokens = 0
         self._answer_text = MarkdownStream()
         self._input = InputBox(COMMANDS, self._status)
@@ -121,6 +134,8 @@ class Chat:
         """Carry out a command, returning whether to continue."""
         name, _, argument = text.partition(" ")
         possible = [command for command in COMMANDS if command.startswith(name)]
+        if name in COMMANDS:
+            possible = [name]
         if len(possible) != 1:
             self._terminal.say(f"There is no {name} command. Try /help.", "yellow")
             return True
@@ -140,6 +155,12 @@ class Chat:
                 await self._change_model(argument.strip())
             case "/resume":
                 await self._resume()
+            case "/undo":
+                await self._undo()
+            case "/remember":
+                await self._remember(argument.strip())
+            case "/memory":
+                await self._show_memories()
         return True
 
     async def _change_model(self, name: str) -> None:
@@ -201,19 +222,64 @@ class Chat:
         title = next(session.title for session in sessions if session.id == chosen)
         self._terminal.say(f"Continuing: {title}", "dim")
 
+    async def _undo(self) -> None:
+        if self._workspace is None:
+            self._terminal.say("There is nothing to undo, because there is no project.", "dim")
+            return
+        try:
+            if await undo(self._engine, self._terminal, self._workspace, self._session_id):
+                self._undone = True
+        except (KeyboardInterrupt, EOFError):
+            self._terminal.say("Nothing was changed.", "dim")
+        except UndoError as exc:
+            self._terminal.error(f"can't undo: {exc}")
+
+    async def _remember(self, text: str) -> None:
+        if self._workspace is None:
+            self._terminal.say("There is no project to remember things about.", "yellow")
+            return
+        if not text:
+            self._terminal.say("Say what: /remember we use tabs, not spaces", "yellow")
+            return
+        try:
+            await self._engine.memory.add(self._workspace, text)
+        except MemoryProblem as exc:
+            self._terminal.error(str(exc))
+            return
+        self._terminal.say("Derrick will remember that about this project.", "dim")
+
+    async def _show_memories(self) -> None:
+        try:
+            memories = await self._engine.memory.list(self._workspace) if self._workspace else ()
+            if not memories:
+                self._terminal.say("Nothing yet. To add something: /remember", "dim")
+                return
+            chosen = await choose(
+                "What Derrick remembers about this project. Choose one to remove:",
+                [("", "Keep them all"), *((memory.id, memory.text) for memory in memories)],
+            )
+            if chosen:
+                await self._engine.memory.remove(chosen)
+                self._terminal.say("Forgotten.", "dim")
+        except (KeyboardInterrupt, EOFError):
+            return
+        except MemoryProblem as exc:
+            self._terminal.error(str(exc))
+
     async def _prompt(self, text: str) -> None:
         try:
             await self._check_instructions()
         except (KeyboardInterrupt, EOFError):
             self._terminal.say("Stopped.", "yellow")
             return
+        warn_if_secret(self._terminal, text)
         with no_echo(), self._engine.runtime.subscribe() as events:
             try:
                 self._engine.runtime.send(
                     StartTask(
                         request_id=new_id(),
                         session_id=self._session_id,
-                        prompt=text,
+                        prompt=f"{_UNDONE}\n\n{text}" if self._undone else text,
                         model=self._model,
                         workspace=self._workspace,
                     )
@@ -221,6 +287,7 @@ class Chat:
             except CommandError as exc:
                 self._terminal.error(str(exc))
                 return
+            self._undone = False
             self._terminal.start_activity("Thinking")
             try:
                 async for event in events:
@@ -291,9 +358,11 @@ class Chat:
                 terminal.end_answer()
                 if event.will_retry:
                     terminal.say("The model's answer was unusable. Trying again…", "yellow")
+            case ContextShortened():
+                terminal.say("\nThis chat is getting long, so Derrick summarized the start.", "dim")
             case TaskFailed():
                 self._keep_unfinished()
-                terminal.error(event.message)
+                terminal.error(with_hint(event.message, event.provider_error))
             case TaskCancelled():
                 self._keep_unfinished()
                 terminal.say("\nStopped.", "yellow")
@@ -307,7 +376,9 @@ class Chat:
     async def _answer(self, event: PermissionRequested) -> None:
         self._terminal.stop_activity()
         try:
-            decision = await ask_permission(self._terminal, event.call, self._workspace)
+            decision = await ask_permission(
+                self._terminal, event.call, self._workspace, event.permissions
+            )
         except (KeyboardInterrupt, EOFError):
             self._cancel()
             return
@@ -323,7 +394,12 @@ class Chat:
     def _show_result(self, result: ExecutionResult) -> None:
         output = result.output.rstrip()
         lines = [(line, "dim") for line in output.split("\n") if line]
-        if not result.error and result.tool_name in ("read_file", "list_files"):
+        if not result.error and result.tool_name in (
+            "read_file",
+            "list_files",
+            "find_files",
+            "search_files",
+        ):
             # The output is for the model. The user has the files already.
             count = len(output.split("\n"))
             unit = "line" if result.tool_name == "read_file" else "item"

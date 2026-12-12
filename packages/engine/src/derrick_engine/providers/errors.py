@@ -1,6 +1,7 @@
 """Turns provider failures into `ProviderError`."""
 
 import math
+import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http import HTTPStatus
@@ -8,6 +9,21 @@ from http import HTTPStatus
 from derrick_engine.contracts import ProviderError, ProviderErrorKind
 
 _MAX_DETAIL = 300
+# Providers report these in different ways, so their messages are the only guide. Only used to
+# decide what kind of error it is, never shown unless it is safe.
+_QUOTA = re.compile(
+    r"quota|insufficient|credits?\b|billing|payment|per[- ]day|daily|exceeded your", re.IGNORECASE
+)
+_NO_MODEL = re.compile(
+    r"model\b.*\b(not found|does not exist|doesn't exist|not (a )?valid|unknown|no longer)"
+    r"|(no such|unknown|invalid) model|not a valid model",
+    re.IGNORECASE,
+)
+_TOO_LONG = re.compile(
+    r"context.?(length|window|size)|maximum context|prompt is too long|too many tokens"
+    r"|reduce the length",
+    re.IGNORECASE,
+)
 
 
 def status_error(
@@ -22,14 +38,25 @@ def status_error(
 
     `detail` is the provider's own message, which is untrusted.
     """
+    text = detail if isinstance(detail, str) else ""
     if status in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
         kind = ProviderErrorKind.AUTHENTICATION
+    elif status == HTTPStatus.PAYMENT_REQUIRED or (
+        status == HTTPStatus.TOO_MANY_REQUESTS and _QUOTA.search(text)
+    ):
+        kind = ProviderErrorKind.QUOTA_EXHAUSTED
     elif status == HTTPStatus.TOO_MANY_REQUESTS:
         kind = ProviderErrorKind.RATE_LIMITED
+    elif status in (HTTPStatus.NOT_FOUND, HTTPStatus.BAD_REQUEST) and _NO_MODEL.search(text):
+        kind = ProviderErrorKind.MODEL_NOT_FOUND
     elif status in (HTTPStatus.REQUEST_TIMEOUT, HTTPStatus.GATEWAY_TIMEOUT):
         kind = ProviderErrorKind.TIMEOUT
     elif status >= HTTPStatus.INTERNAL_SERVER_ERROR:
         kind = ProviderErrorKind.UNAVAILABLE
+    elif status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE or (
+        isinstance(detail, str) and _TOO_LONG.search(detail)
+    ):
+        kind = ProviderErrorKind.CONTEXT_TOO_LONG
     else:
         kind = ProviderErrorKind.INVALID_REQUEST
 

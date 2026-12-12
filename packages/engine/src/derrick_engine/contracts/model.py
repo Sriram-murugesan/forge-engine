@@ -113,9 +113,13 @@ type ModelStreamItem = Annotated[
 class ProviderErrorKind(StrEnum):
     AUTHENTICATION = "authentication"
     RATE_LIMITED = "rate_limited"
+    QUOTA_EXHAUSTED = "quota_exhausted"
+    """The account's credits or allowance are used up, so retrying soon won't help."""
+    MODEL_NOT_FOUND = "model_not_found"
     TIMEOUT = "timeout"
     UNAVAILABLE = "unavailable"
     INVALID_REQUEST = "invalid_request"
+    CONTEXT_TOO_LONG = "context_too_long"
     UNSUPPORTED = "unsupported"
     INVALID_RESPONSE = "invalid_response"
 

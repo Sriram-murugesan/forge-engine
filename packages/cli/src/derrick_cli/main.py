@@ -3,7 +3,8 @@
 import asyncio
 import logging
 import os
-from collections.abc import Coroutine
+import sys
+from collections.abc import Callable, Coroutine
 from importlib.metadata import version
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -15,24 +16,32 @@ from derrick_engine.config import (
     ConfigError,
     PermissionRule,
     config_dir,
-    load_api_keys,
+    find_api_keys,
     load_config,
     set_default_model,
 )
-from derrick_engine.contracts import ProviderError, TaskOrigin
+from derrick_engine.contracts import Permission, ProviderError, TaskOrigin
 from derrick_engine.host import open_engine
+from derrick_engine.instructions import (
+    WORKSPACE_FILE,
+    InstructionError,
+    read_workspace_instructions,
+)
 from derrick_engine.sandbox import Workspace, WorkspaceError
 from derrick_engine.sessions import SessionError, SessionInfo, SessionStore
 from derrick_engine.storage import Database, StorageError, data_dir
+from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from derrick_cli import auth
+from derrick_cli.audit import show_audit
 from derrick_cli.chat import Chat
 from derrick_cli.doctor import Doctor
-from derrick_cli.logo import WIDTH as LOGO_WIDTH
 from derrick_cli.logo import logo
 from derrick_cli.models import UsageError, default_model, parse_model
+from derrick_cli.run import run_task
 from derrick_cli.setup import set_up
 from derrick_cli.terminal import ORANGE, Terminal
 from derrick_cli.text import clean
@@ -46,11 +55,22 @@ app = typer.Typer(
 models_app = typer.Typer(help="Choose which model to use.", no_args_is_help=True)
 tools_app = typer.Typer(help="See what Derrick can do.", no_args_is_help=True)
 sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
+auth_app = typer.Typer(help="Your API keys.", no_args_is_help=True)
+providers_app = typer.Typer(help="Where models come from.", no_args_is_help=True)
+config_app = typer.Typer(help="Your settings.")
 app.add_typer(models_app, name="models")
 app.add_typer(tools_app, name="tools")
 app.add_typer(sessions_app, name="sessions")
+app.add_typer(auth_app, name="auth")
+app.add_typer(providers_app, name="providers")
+app.add_typer(config_app, name="config")
 
 terminal = Terminal()
+
+_DESTRUCTIVE = frozenset({Permission.FILESYSTEM_DESTROY, Permission.PROCESS_EXECUTE})
+# derrick run's exit code when it finished, but some of what the model tried wasn't allowed. Others:
+# 0 done, 1 failed, 2 wrong usage (from typer), 130 interrupted.
+REFUSED = 3
 
 ModelOption = Annotated[
     str | None, typer.Option("--model", "-m", help="Use this provider/model, just this time.")
@@ -89,13 +109,14 @@ def _log_to_file() -> None:
     logging.basicConfig(handlers=[handler], level=logging.WARNING)
 
 
-def _run(work: Coroutine[Any, Any, None]) -> None:
+def _run(work: Coroutine[Any, Any, None], terminal: Terminal = terminal) -> None:
     """Run a command, explaining any problem in one line."""
     try:
         asyncio.run(work)
-    except (
-        ConfigError, ProviderError, SessionError, StorageError, UsageError, WorkspaceError
-    ) as exc:  # fmt: skip
+    except ProviderError as exc:
+        terminal.error(auth.explain(exc))
+        raise typer.Exit(1) from None
+    except (ConfigError, SessionError, StorageError, UsageError, WorkspaceError) as exc:
         terminal.error(str(exc))
         raise typer.Exit(1) from None
     except (KeyboardInterrupt, EOFError):
@@ -110,8 +131,14 @@ def start(
     workspace: WorkspaceOption = None,
     continue_: ContinueOption = False,
     resume: ResumeOption = None,
+    show_version: Annotated[
+        bool, typer.Option("--version", "-V", help="Show Derrick's version.", is_eager=True)
+    ] = False,
 ) -> None:
     """Without a command, starts a chat."""
+    if show_version:
+        sys.stdout.write(f"derrick {version('derrick-cli')}\n")
+        raise typer.Exit
     if context.invoked_subcommand is None:
         _run(_chat(model, workspace, continue_, resume))
 
@@ -127,6 +154,87 @@ def chat(
     _run(_chat(model, workspace, continue_, resume))
 
 
+@app.command()
+def run(
+    prompt: Annotated[str, typer.Argument(help='What to do, or "-" to read it from the input.')],
+    model: ModelOption = None,
+    workspace: WorkspaceOption = None,
+    allow: Annotated[
+        list[str] | None,
+        typer.Option(help="Let Derrick use a tool that needs permission. Can be repeated."),
+    ] = None,
+    yes: Annotated[
+        bool,
+        typer.Option("--yes", "-y", help="Let it change files. Commands need --allow run_command."),
+    ] = False,
+) -> None:
+    """Do one task, without asking anything. For scripts.
+
+    The answer goes to standard output, and everything else to standard error.
+
+    Exit codes: 0 done, 1 failed, 2 wrong usage, 3 something was refused, 130 interrupted.
+    """
+    progress = Terminal(Console(stderr=True, highlight=False))
+    _run(_run_once(progress, prompt, model, workspace, allow or [], yes), progress)
+
+
+async def _run_once(
+    progress: Terminal,
+    prompt: str,
+    model: str | None,
+    directory: Path | None,
+    allow: list[str],
+    yes: bool,
+) -> None:
+    if prompt == "-":
+        prompt = sys.stdin.read()
+    if not prompt.strip():
+        raise UsageError("say what to do")
+    config = load_config()
+    auth.warn_about_old_file(progress, config)
+    chosen = parse_model(model, config) if model else default_model(config)
+    workspace = _find_workspace(directory)
+    async with open_engine(config, TaskOrigin.CLI) as engine:
+        names = {tool.name for tool, _ in engine.tools} - {"remember"}
+        if unknown := set(allow) - names:
+            raise UsageError(f"--allow can't be {min(unknown)!r}. Try: {', '.join(sorted(names))}")
+        allowed = set(allow)
+        if yes:
+            # A command could delete anything, so has to be allowed by name.
+            allowed |= names - {
+                tool.name for tool, _ in engine.tools if tool.permissions & _DESTRUCTIVE
+            }
+        if workspace is None:
+            progress.say("This directory is too broad or private to work in.", "yellow")
+        elif _has_unapproved_instructions(engine.approvals.is_approved, workspace):
+            progress.say(
+                f"Ignoring {WORKSPACE_FILE}, because you haven't approved it in a chat.", "yellow"
+            )
+        outcome = await run_task(
+            engine,
+            progress,
+            prompt=prompt,
+            model=chosen,
+            workspace=workspace,
+            allowed=allowed,
+        )
+    if outcome.answer is None:
+        raise typer.Exit(1)
+    sys.stdout.write(f"{clean(outcome.answer)}\n")
+    if outcome.refused:
+        actions = "action was" if outcome.refused == 1 else "actions were"
+        progress.say(f"{outcome.refused} {actions} refused, so the task may not be done.", "yellow")
+        raise typer.Exit(REFUSED)
+
+
+def _has_unapproved_instructions(is_approved: Callable[[Path, str], bool], workspace: Path) -> bool:
+    try:
+        text = read_workspace_instructions(workspace)
+    except InstructionError:
+        return True
+    return bool(text) and not is_approved(workspace, text)
+
+
 async def _chat(
     model: str | None, directory: Path | None, continue_: bool, resume: str | None
 ) -> None:
@@ -137,6 +245,7 @@ async def _chat(
     if resume and directory:
         raise UsageError("a conversation already has its own project, so leave out --workspace")
     config = load_config()
+    auth.warn_about_old_file(terminal, config)
     chosen = parse_model(model, config) if model else default_model(config)
     workspace = _find_workspace(directory)
 
@@ -182,7 +291,7 @@ def _welcome(model: str, workspace: Path | None) -> None:
     picture = logo(terminal.console)
     grid = Table.grid(padding=(0, 3))
     if picture:
-        grid.add_column(width=LOGO_WIDTH)
+        grid.add_column(no_wrap=True)
         grid.add_column(vertical="middle")
         grid.add_row(picture, details)
     else:
@@ -206,11 +315,22 @@ def _find_workspace(directory: Path | None) -> Path | None:
 
 
 @app.command()
-def init() -> None:
-    """Set Derrick up."""
+def setup() -> None:
+    """Choose a provider and model, and save your API key."""
     if not terminal.interactive:
-        raise typer.Exit(_fail("setting up needs a terminal"))
+        raise typer.Exit(
+            _fail(
+                "setting up needs a terminal. Without one, set your provider's API key in the "
+                "environment, such as GROQ_API_KEY, then: derrick models use PROVIDER/MODEL"
+            )
+        )
     _run(set_up(terminal))
+
+
+@app.command("init", hidden=True)
+def init() -> None:
+    """The old name for setup."""
+    setup()
 
 
 @app.command()
@@ -222,20 +342,98 @@ def doctor() -> None:
         raise typer.Exit(1)
 
 
-@app.command()
-def config() -> None:
-    """Show your settings."""
+@config_app.callback(invoke_without_command=True)
+def config(context: typer.Context) -> None:
+    """Show your settings. API keys are never shown."""
+    if context.invoked_subcommand is None:
+        show_config()
+
+
+@config_app.command("show")
+def show_config() -> None:
+    """Show your settings. API keys are never shown."""
 
     async def show() -> None:
         settings = load_config()
-        keys = load_api_keys(settings)
         path = config_dir() / "config.yaml"
         terminal.say(f"# {path}" + ("" if path.exists() else " (doesn't exist, so defaults)"))
         values = settings.model_dump(mode="json", exclude_none=True)
         terminal.say(yaml.safe_dump(values, sort_keys=False).rstrip())
-        terminal.say(f"# API keys found: {', '.join(sorted(keys)) or 'none'}")
+        terminal.say("# API keys: derrick auth status")
 
     _run(show())
+
+
+@auth_app.command("status")
+def auth_status() -> None:
+    """Show which providers have an API key, and where it is kept."""
+
+    async def show() -> None:
+        auth.show_status(terminal, load_config())
+
+    _run(show())
+
+
+@auth_app.command("login")
+def auth_login(provider: Annotated[str, typer.Argument(help="Such as groq.")]) -> None:
+    """Save a provider's API key in your keychain, once the provider accepts it."""
+    if not terminal.interactive:
+        raise typer.Exit(_fail("this needs a terminal, so the key isn't shown or saved in history"))
+    _run(auth.log_in(terminal, load_config(), provider))
+
+
+@auth_app.command("logout")
+def auth_logout(provider: Annotated[str, typer.Argument(help="Such as groq.")]) -> None:
+    """Forget a provider's API key. Other providers' keys are kept."""
+
+    async def forget() -> None:
+        auth.log_out(terminal, load_config(), provider)
+
+    _run(forget())
+
+
+@auth_app.command("migrate")
+def auth_migrate() -> None:
+    """Move API keys from the plain-text file older versions used into your keychain."""
+
+    async def move() -> None:
+        auth.migrate(terminal, load_config())
+
+    _run(move())
+
+
+@providers_app.command("list")
+def list_providers() -> None:
+    """List your providers, and whether each has an API key."""
+
+    async def show() -> None:
+        settings = load_config()
+        found = find_api_keys(settings)
+        chosen = settings.default_model
+        for name, provider in settings.providers.items():
+            default = " (default)" if chosen and chosen.provider == name else ""
+            terminal.say(f"{name}{default}", "bold")
+            terminal.say(f"{provider.type} at {provider.base_url}", indent=2)
+            terminal.say(auth.describe_key(settings, name, found), "dim", indent=2)
+
+    _run(show())
+
+
+@providers_app.command("test")
+def test_providers(
+    provider: Annotated[str | None, typer.Argument(help="Only this one.")] = None,
+) -> None:
+    """Check that providers can be reached with your API keys."""
+
+    async def test() -> None:
+        settings = load_config()
+        if provider and provider not in settings.providers:
+            raise UsageError(f"there is no provider called {provider!r}")
+        names = [provider] if provider else list(settings.providers)
+        if not await auth.test_providers(terminal, settings, names):
+            raise typer.Exit(1)
+
+    _run(test())
 
 
 @models_app.command("list")
@@ -311,6 +509,20 @@ def list_tools() -> None:
                 terminal.say("Commands are turned off. To find out why: derrick doctor", "yellow")
 
     _run(show())
+
+
+@app.command("audit")
+def audit(
+    limit: Annotated[
+        int, typer.Option("--limit", "-n", min=1, max=10_000, help="How many to show.")
+    ] = 20,
+    session: Annotated[
+        str | None,
+        typer.Option("--session", "-s", metavar="ID", help="Only this conversation's."),
+    ] = None,
+) -> None:
+    """Show what Derrick was asked to do, who allowed it, and what happened."""
+    _run(show_audit(terminal, limit, session))
 
 
 @sessions_app.command("list")

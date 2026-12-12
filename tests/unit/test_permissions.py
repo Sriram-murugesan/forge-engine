@@ -159,3 +159,57 @@ class TestAnswers:
         user, permissions = User(DENY, ONCE), manager()
         await permissions.authorize(task(), WRITE, "{}", user)
         assert (await permissions.authorize(task(), WRITE, "{}", user)).allowed
+
+
+class TestMemory:
+    """The model obeys memories, so the user has to see each one."""
+
+    REMEMBER = tool(Permission.MEMORY_WRITE)
+
+    async def test_always_asks(self) -> None:
+        permissions = manager(memory_write="allow")
+        assert permissions.rule(task(), self.REMEMBER) is PermissionRule.ASK
+        user = User(SESSION, SESSION)
+        for _ in range(2):
+            assert (await permissions.authorize(task(), self.REMEMBER, "{}", user)).allowed
+        assert user.asked == 2
+
+    async def test_can_be_turned_off(self) -> None:
+        rule = manager(memory_write="deny").rule(task(), self.REMEMBER)
+        assert rule is PermissionRule.DENY
+
+    async def test_not_from_a_browser(self) -> None:
+        rule = manager().rule(task(origin=TaskOrigin.BROWSER), self.REMEMBER)
+        assert rule is PermissionRule.DENY
+
+
+class TestDestruction:
+    COMMAND = tool(Permission.PROCESS_EXECUTE, Permission.FILESYSTEM_DESTROY)
+    FOREVER = tool(Permission.FILESYSTEM_WRITE, Permission.FILESYSTEM_IRREVERSIBLE)
+
+    async def test_permission_for_a_command_covers_only_that_command(self) -> None:
+        user, permissions = User(SESSION, DENY), manager()
+        safe, harmful = '{"command": "ls"}', '{"command": "rm -rf ."}'
+        for _ in range(2):
+            assert (await permissions.authorize(task(), self.COMMAND, safe, user)).allowed
+        assert user.asked == 1
+        assert not (await permissions.authorize(task(), self.COMMAND, harmful, user)).allowed
+        assert user.asked == 2
+
+    async def test_permission_to_run_programs_is_not_enough(self) -> None:
+        rule = manager(process_execute="allow", filesystem_write="allow").rule(task(), self.COMMAND)
+        assert rule is PermissionRule.ASK
+
+    async def test_what_cannot_be_undone_is_always_asked_about(self) -> None:
+        permissions = manager(filesystem_write="allow", filesystem_irreversible="allow")
+        assert permissions.rule(task(), WRITE) is PermissionRule.ALLOW
+        assert permissions.rule(task(), self.FOREVER) is PermissionRule.ASK
+        user = User(SESSION, SESSION)
+        for _ in range(2):
+            await permissions.authorize(task(), self.FOREVER, "{}", user)
+        assert user.asked == 2
+
+    @pytest.mark.parametrize("rule", ["filesystem_destroy", "filesystem_irreversible"])
+    async def test_can_be_turned_off(self, rule: str) -> None:
+        definition = self.COMMAND if rule == "filesystem_destroy" else self.FOREVER
+        assert manager(**{rule: "deny"}).rule(task(), definition) is PermissionRule.DENY

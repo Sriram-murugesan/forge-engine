@@ -10,7 +10,9 @@ Dependencies are added when first used, so that each one is there for a reason.
 | Pydantic | Contracts | Validates untrusted data and generates JSON Schema |
 | OpenAI Python SDK | OpenRouter, Groq and other OpenAI-style APIs. Its own retries are turned off | Required by the specification |
 | httpx | Ollama's native API | Async, with streaming |
-| PyYAML, python-dotenv | Config files and API keys | |
+| PyYAML | Config files | |
+| keyring | API keys in the system's keychain | No plain-text fallback |
+| python-dotenv | Reading keys left by versions before 1.0 | |
 | SQLAlchemy, aiosqlite, SQLite | The audit log and sessions, and later memory | Required by the specification |
 | Typer, Rich | CLI | Required by the specification |
 | prompt_toolkit | The chat's input box and menus | Rich can't read keys |

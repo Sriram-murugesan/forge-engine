@@ -1,64 +1,99 @@
 # Derrick
 
-An open-source, local-first AI agent runtime that isn't tied to any one model.
+An open-source AI coding agent for your terminal that isn't tied to any one model.
 
-Derrick will let open-weight models carry out complex tasks using tools, from a terminal or
-a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
-(OpenRouter, Groq) without changing the agent.
+Derrick reads your project, changes files and runs commands to do what you ask, with whichever model
+you choose: hosted ones from OpenRouter, Groq or any OpenAI-compatible provider, or local ones
+through Ollama. It asks before it changes anything, runs commands in a sandbox, and can undo its
+changes.
 
-> **Status: early development.** You can chat with Derrick in a terminal (Milestone 5). It
-> can't handle large projects or long conversations well yet. See the [roadmap](ROADMAP.md).
+> **Status:** the first release is being prepared, and isn't on PyPI yet. Until it is, install
+> [from source](docs/installation.md#from-source). Derrick runs on Linux, and on Windows through
+> WSL2.
 
-## Getting started
+## Install
 
-You need [uv](https://docs.astral.sh/uv/) and, to let Derrick run commands on Linux,
-[bubblewrap](https://github.com/containers/bubblewrap). From a copy of this repository:
+You need Linux or WSL2, [uv](https://docs.astral.sh/uv/), and
+[bubblewrap](https://github.com/containers/bubblewrap) (`sudo apt install bubblewrap`).
 
 ```bash
-uv tool install --editable packages/cli
-derrick init    # choose a model
+uv tool install derrick-cli
+derrick setup    # choose a provider and model, and save your API key
+derrick doctor   # check that everything works
 ```
 
-Then, in a project's folder, run `derrick`.
+Then, in a project's folder, run `derrick`. See [installation](docs/installation.md) for details.
+
+## Use
 
 | Command | |
 |---|---|
-| `derrick` or `derrick chat` | Start a conversation |
+| `derrick` | Start a conversation about the project in this folder |
 | `derrick --continue` | Continue this project's latest conversation |
 | `derrick --resume ID` | Continue any conversation |
+| `derrick run "fix the typo" --yes` | Do one task without asking, for scripts |
 | `derrick sessions list` | See saved conversations |
 | `derrick models list` | See the models you can use |
 | `derrick models use PROVIDER/MODEL` | Choose a model |
 | `derrick tools list` | See what Derrick can do, and what it asks about first |
-| `derrick config` | See your settings |
+| `derrick audit` | See what Derrick did, and who allowed it |
+| `derrick auth status` | See where each API key is kept |
+| `derrick config show` | See your settings |
 | `derrick doctor` | Find out what's wrong |
 
-Derrick asks before it changes files or runs commands. Press Ctrl+C to stop it,
-or type `/` to see what else you can do, such as changing the model.
+In a conversation, type `/` to see what else you can do:
 
-## Development
+| | |
+|---|---|
+| `/undo` | Undo Derrick's last change to your files |
+| `/model` | Change the model |
+| `/new` | Start a new conversation |
+| `/resume` | Go back to an earlier conversation |
+| `/remember` | Remember something about this project, such as `/remember we use tabs` |
+| `/memory` | See what Derrick remembers, and remove things |
+| `/help` | Show what you can do |
+| `/exit` | Leave |
 
-```bash
-uv sync
-uv run pytest
-```
+Press Ctrl+C to stop Derrick in the middle of something.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for all the checks.
+## Safety
 
-## Configuration
+Derrick assumes the model can make mistakes, or be manipulated by text it reads.
 
-`derrick init` covers the basics. Settings live in `~/.config/derrick/`:
+- It **asks** before changing a file or running a command, and shows exactly what will happen.
+- Commands run in a **sandbox**, with no network and no access to your home directory or `.git`.
+- **`/undo`** puts back files that Derrick changed. It can't undo anything outside the project's
+  files, such as changes to a database or a server.
+- Files like `.env` are **never shown** to the model, and secrets it recognizes are removed from
+  everything else. It doesn't recognize every secret.
+- API keys are kept in your **system keychain**, never in a file.
 
-- `config.yaml`: providers and models. Start from [config.example.yaml](config.example.yaml).
-- `.env`: API keys. Start from [.env.example](.env.example).
+Read what Derrick asks before you approve it. See [security](docs/security.md) for what Derrick
+protects and what it can't, and [limitations](docs/limitations.md).
 
 ## Documentation
 
-- [PRD.md](PRD.md): what Derrick is for, and what it isn't
-- [ARCHITECTURE.md](ARCHITECTURE.md): modules, dependency rules, security model and risks
-- [TECH_STACK.md](TECH_STACK.md): technology choices
-- [ROADMAP.md](ROADMAP.md): milestones and acceptance criteria
-- [DECISIONS.md](DECISIONS.md): why things are the way they are
+| | |
+|---|---|
+| [Installation](docs/installation.md) | Requirements, installing, upgrading and uninstalling |
+| [Providers and models](docs/providers.md) | Setting up providers and choosing models |
+| [Security](docs/security.md) | What Derrick protects, and what it doesn't |
+| [Platforms](docs/platforms.md) | Linux, WSL2, and why not macOS or Windows yet |
+| [Troubleshooting](docs/troubleshooting.md) | What error messages mean, and what to do |
+| [Limitations](docs/limitations.md) | What Derrick can't do yet |
+| [Configuration](config.example.yaml) | Every setting, with an explanation |
+| [Benchmarks](benchmarks/README.md) | How well some models do |
+| [Changelog](CHANGELOG.md) | What changed in each version |
+
+For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [TESTING.md](TESTING.md),
+[ARCHITECTURE.md](ARCHITECTURE.md), [DECISIONS.md](DECISIONS.md), [ROADMAP.md](ROADMAP.md),
+[PRD.md](PRD.md) and [TECH_STACK.md](TECH_STACK.md).
+
+## Contributing and security
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of
+conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as [SECURITY.md](SECURITY.md)
+describes.
 
 ## License
 

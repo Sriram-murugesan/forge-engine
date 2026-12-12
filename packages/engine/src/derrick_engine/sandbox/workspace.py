@@ -1,6 +1,8 @@
 """File access that cannot leave a directory."""
 
+import fnmatch
 import os
+import re
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -8,19 +10,20 @@ from pathlib import Path
 from uuid import uuid4
 
 from derrick_engine.config import config_dir
-from derrick_engine.instructions import WORKSPACE_FILE
-from derrick_engine.sandbox.secrets import is_secret_file, is_secret_path
+from derrick_engine.sandbox.errors import WorkspaceError
+from derrick_engine.sandbox.scan import PROTECTED_NAMES, PROTECTED_PATHS, scan
+from derrick_engine.sandbox.secrets import (
+    holds_private_key,
+    is_secret_file,
+    is_secret_path,
+    is_sensitive_path,
+)
 from derrick_engine.storage import data_dir
 
-# Changing these could run code outside the sandbox, or give Derrick new instructions.
-PROTECTED_NAMES = frozenset({".git"})
-PROTECTED_PATHS = frozenset({Path(WORKSPACE_FILE)})
+# Full of files that nobody wrote, so not worth searching.
+UNINTERESTING = frozenset({".git", ".mypy_cache", ".venv", "__pycache__", "node_modules", "venv"})
 
 _SYSTEM_DIRECTORIES = ("/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sys", "/usr")
-
-
-class WorkspaceError(Exception):
-    """A path cannot be used. The message is safe to show."""
 
 
 class Workspace:
@@ -55,23 +58,33 @@ class Workspace:
             # O_NONBLOCK, because opening a pipe would otherwise wait forever.
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
             with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as file:
-                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                info = os.fstat(file.fileno())
+                if not stat.S_ISREG(info.st_mode):
                     raise WorkspaceError(f"{path} is not a file")
                 data = file.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise WorkspaceError(f"{path} is larger than {max_bytes:,} bytes")
+        # Another name for a file that holds secrets, or a key in a file with an ordinary name.
+        if holds_private_key(data) or (
+            info.st_nlink > 1 and (info.st_dev, info.st_ino) in scan(self.root).secret_identities
+        ):
+            raise WorkspaceError(f"{path} holds secrets, so only the user can open it")
         return data
+
+    def is_sensitive(self, path: str) -> bool:
+        """Whether a file may hold secrets, so needs permission to read. False if unusable."""
+        try:
+            relative = self._locate(path)
+        except WorkspaceError:
+            return False  # reading it will fail anyway
+        return is_sensitive_path(relative) or is_sensitive_path(Path(path))
 
     def write(self, path: str, data: bytes) -> None:
         """Create or replace a file, and any directories it needs.
 
         The file is replaced in one step, so it is never left half-written.
         """
-        relative = self._locate(path)
-        _check_not_secret(path, relative)
-        protected = PROTECTED_NAMES.intersection(part.casefold() for part in relative.parts)
-        if protected or relative in PROTECTED_PATHS:
-            raise WorkspaceError(f"{path} is protected from changes")
+        relative = self.check_writable(path)
         with self._errors(path), self._parent(relative, create=True) as (parent, name):
             mode = 0o666  # less the user's umask
             existing = None
@@ -92,6 +105,32 @@ class Workspace:
                 with suppress(FileNotFoundError):
                     os.unlink(temporary, dir_fd=parent)
                 raise
+
+    def check_writable(self, path: str) -> Path:
+        """Return the real path of a file that may be changed, relative to the workspace."""
+        relative = self._locate(path)
+        _check_not_secret(path, relative)
+        protected = PROTECTED_NAMES.intersection(part.casefold() for part in relative.parts)
+        if protected or relative in PROTECTED_PATHS:
+            raise WorkspaceError(f"{path} is protected from changes")
+        return relative
+
+    def find(self, pattern: str, limit: int) -> list[str]:
+        """Find files whose name or path matches a pattern such as *.py or src/**/test_*."""
+        pattern = pattern.removeprefix("./")
+        # "**/" may match nothing, and here "*" already crosses directories.
+        matches = re.compile(fnmatch.translate(re.sub(r"\*\*/", "*", pattern)), re.IGNORECASE).match
+        found: list[str] = []
+        for parent, directories, names in os.walk(self.root):
+            directories[:] = sorted(set(directories) - UNINTERESTING)
+            here = Path(parent).relative_to(self.root)
+            for name in sorted(names):
+                path = _text((here / name).as_posix())
+                if matches(path) or ("/" not in pattern and matches(_text(name))):
+                    found.append(path)
+                    if len(found) > limit:
+                        return found
+        return found
 
     def list(self, path: str) -> list[str]:
         """Name a directory's entries. Directories end in "/" and links in "@"."""
@@ -151,9 +190,13 @@ def _check_not_secret(path: str, relative: Path) -> None:
         raise WorkspaceError(f"{path} may hold secrets, so only the user can open it")
 
 
-def _label(entry: "os.DirEntry[str]") -> str:
+def _text(name: str) -> str:
     # Names can be any bytes, but must be valid text to send to a model.
-    name = entry.name.encode(errors="surrogateescape").decode(errors="replace")
+    return name.encode(errors="surrogateescape").decode(errors="replace")
+
+
+def _label(entry: "os.DirEntry[str]") -> str:
+    name = _text(entry.name)
     if entry.is_symlink():
         return f"{name}@"
     return f"{name}/" if entry.is_dir(follow_symlinks=False) else name

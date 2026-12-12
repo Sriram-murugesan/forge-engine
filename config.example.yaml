@@ -35,13 +35,25 @@ permissions:
   filesystem.read: allow # within the workspace
   filesystem.write: ask
   process.execute: ask
+  filesystem.destroy: ask # commands need this too, as they could delete anything
+  # Files whose names suggest secrets, such as prod.yaml. Reading one always asks; allow also
+  # lets commands see them.
+  filesystem.sensitive: ask
   network.access: ask
 
 sandbox:
   # Directories of programs that commands may use. System programs and well-known
   # development tools, such as uv, cargo and nvm, are already included.
   programs: []
+  # Commands can't see .git, as its history can hold secrets. true gives it back.
+  share_git: false
+
+# Before each command, Derrick saves the project so that /undo works. If a project is bigger than
+# this, commands can't be undone, so Derrick asks about every one.
+checkpoints:
+  max_megabytes: 500
+  max_files: 50000
 
 retry:
-  max_attempts: 3
-  max_delay_seconds: 30
+  max_attempts: 5
+  max_delay_seconds: 60

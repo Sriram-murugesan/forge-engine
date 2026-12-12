@@ -50,7 +50,7 @@ class Doctor:
     async def _check_model(self, engine: Engine) -> None:
         model = engine.config.default_model
         if model is None:
-            self._bad("No model has been chosen", "Run: derrick init")
+            self._bad("No model has been chosen", "Run: derrick setup")
             return
         name = f"{model.provider}/{model.model}"
         try:
@@ -59,7 +59,7 @@ class Doctor:
                 return
             capabilities = await engine.capabilities(model)
         except ProviderError as exc:
-            self._bad(f"Can't use {name}: {exc}", "Check your connection, or run: derrick init")
+            self._bad(f"Can't use {name}: {exc}", "Check your connection, or run: derrick setup")
             return
         self._good(f"{name} is available")
         if capabilities.tool_calling:

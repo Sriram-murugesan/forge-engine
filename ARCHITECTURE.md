@@ -1,6 +1,6 @@
 # Architecture
 
-Every module here exists except `memory`. Of the interfaces, only the CLI exists.
+Every module here exists. Of the interfaces, only the CLI exists.
 The rest is the design that later milestones implement; [ROADMAP.md](ROADMAP.md) says when.
 
 ## Overview
@@ -32,16 +32,17 @@ Each is a package in `derrick_engine`.
 | Module | Responsible for | Not responsible for |
 |---|---|---|
 | `contracts` | Types shared by everything | Behavior |
-| `config` | User settings and API keys | Workspace settings |
+| `config` | User settings; API keys from the environment or keychain | Workspace settings |
 | `runtime` | Agent loop, task lifecycle, limits, cancellation | Running tools directly |
 | `providers` | Model router and adapters; normalization, retries | Deciding what to ask |
 | `instructions` | Loading and ranking trusted instructions | Untrusted content |
 | `context` | Choosing what fits in the model's window | Saving anything |
 | `sessions` | Saved conversation history | Long-lived facts |
-| `memory` | Long-lived facts and their retrieval | Conversation history |
+| `memory` | Long-lived facts about a workspace | Conversation history |
 | `tools` | Registry: which tools exist | Running them |
 | `permissions` | Deciding whether a call is allowed, asking if needed | Enforcing the decision |
-| `execution` | The only path that runs tools; enforces permissions and timeouts | Deciding policy |
+| `execution` | The only path that runs tools; enforces permissions and timeouts; undoing | Deciding policy |
+| `checkpoints` | Saving files before they change | Deciding when, or putting them back |
 | `sandbox` | Confining files and commands to the workspace | Deciding what may run |
 | `storage` | The database and audit log | What the data means |
 | `host` | Putting the engine together for an interface | Anything else |
@@ -72,8 +73,9 @@ native host, stdout carries the protocol. Ruff enforces that.
    1. finds the tool and checks the arguments against its schema;
    2. asks `permissions`. If the answer is "ask", it emits `PermissionRequested` and waits
       for `ResolvePermission`;
-   3. runs the tool with a timeout, sandboxed if it executes code;
-   4. returns an `ExecutionResult`, whatever happened.
+   3. saves the files the tool could change;
+   4. runs the tool with a timeout, sandboxed if it executes code;
+   5. returns an `ExecutionResult`, whatever happened.
 5. Results go back to the model and the loop continues, until the task finishes, reaches
    its limit or is cancelled.
 
@@ -108,7 +110,44 @@ Every task ends with exactly one `TaskCompleted`, `TaskFailed` or `TaskCancelled
 Tasks in a session share a conversation, and run one at a time. Conversations are saved in the
 database after each step, so being killed loses at most one. They can include file contents, so only
 the user can read the database. Each belongs to one kind of interface, so a conversation that a web
-page influenced can't continue in the terminal. Until Milestone 6 manages context size, a very long one will eventually fail.
+page influenced can't continue in the terminal.
+
+If a model call fails after tools have run, their results are already saved, and continuing the
+conversation carries on from them. A prompt that got no answer isn't saved, and isn't shown to the
+model again, since it may be why the task failed. Version 0.1 did save such prompts. They are kept,
+so that positions in memory match those in the database, but aren't shown to the model either. A
+retried model call never runs a tool again: tools only run once a complete response has arrived.
+
+### The database
+
+`~/.local/share/derrick/derrick.db`, readable only by the user. Its version is SQLite's `user_version`.
+Opening it:
+
+1. refuses a database from a newer Derrick, without changing it;
+2. for an older one, checks it isn't damaged, copies it to `derrick.db.N.backup` (N being its version),
+   then upgrades it in one transaction, which is also what keeps two processes from upgrading at once.
+   If anything fails, or Derrick is killed, the database is as it was.
+
+Derrick never deletes, replaces or repairs the database. If it is damaged, busy for more than five
+seconds, on a full disk or can't be written, Derrick says which, and how to keep it while starting
+afresh. Python's `sqlite3` commits changes to tables at once, outside any transaction, so upgrades use
+a connection of their own that doesn't.
+
+### Long conversations
+
+Before each call, `context` estimates whether the conversation fits the model's window, leaving room
+for an answer. If it doesn't:
+
+1. no tool result may take more than a quarter of the space;
+2. results older than the last two steps are left out, as the model can ask again;
+3. if that isn't enough, the model itself summarizes the older messages, which the summary replaces.
+
+Only what the model sees changes. What is saved is always complete. Nobody but the provider knows how
+many tokens a text is, so the estimate is corrected each time a provider reports it, and if a provider
+says a request was too long, Derrick tries again with less.
+
+A summary is sent as the model's own words, not the user's, because it may repeat text from files. It
+isn't saved, so continuing a long conversation later makes a new one.
 
 ## Instructions
 
@@ -116,7 +155,9 @@ The system message combines these, with earlier ones taking priority:
 
 1. Derrick's own, in `instructions/core.md`.
 2. The user's, in `~/.config/derrick/instructions.md`.
-3. The workspace's, in `DERRICK.md`, if the user has approved its exact text.
+3. What the user asked Derrick to remember about the workspace. A model can suggest a memory, but the
+   user must approve each one's exact text.
+4. The workspace's, in `DERRICK.md`, if the user has approved its exact text.
 
 Agent-specific and task-specific instructions will be added when there is more than one kind of
 agent.
@@ -125,12 +166,18 @@ agent.
 
 | Tool | Permission | By default |
 |---|---|---|
-| `list_files`, `read_file` | `filesystem.read` | Allowed, in the workspace |
-| `write_file` | `filesystem.write` | Asks |
-| `run_command` | `process.execute` | Asks. Only exists if the sandbox works |
+| `list_files`, `find_files`, `read_file` | `filesystem.read` | Allowed, in the workspace. Reading a [sensitive file](#secrets) always asks |
+| `search_files`, `git` | `filesystem.read` | Allowed. Only exist if the sandbox works |
+| `edit_file`, `write_file` | `filesystem.write` | Asks, showing the difference |
+| `run_command` | `process.execute`, `filesystem.destroy` | Asks. Only exists if the sandbox works |
+| `remember` | `memory.write` | Always asks, whatever the config says |
+
+`search_files` and `git` run programs without asking, so they get a stricter sandbox in which even the
+workspace is read-only. A repository's own Git settings can make Git run anything.
 
 For each call, `execution` checks the arguments, gets a decision from `permissions`, records it in
-the audit log, and only then runs the tool. If it can't be recorded, it doesn't run.
+the audit log, saves any files that could change, and only then runs the tool. If it can't be recorded,
+or the files can't be saved, it doesn't run.
 
 ### How permission is decided
 
@@ -138,14 +185,76 @@ the audit log, and only then runs the tool. If it can't be recorded, it doesn't 
    Config can't change this.
 2. The user's config says allow, ask or deny. If a tool needs several permissions, the strictest
    rule wins.
-3. "Allow for session" covers the same tool with the same permissions, with any arguments.
+3. "Allow for session" covers the same tool with the same permissions, with any arguments. If the tool
+   needs `filesystem.destroy`, it covers only exactly the same arguments.
 4. A refused call isn't asked about again during the task. After three refusals, nor is anything
    else from that tool.
+5. A call that couldn't be undone also needs `filesystem.irreversible`. That is always asked about,
+   whatever the config or earlier answers say. `derrick run`, which can't ask, refuses.
+6. Reading or editing a [sensitive file](#secrets) also needs `filesystem.sensitive`, which is always
+   asked about too. `derrick run` refuses.
+
+`derrick run --yes` covers tools that change files, but none that run commands. Those must be named, with
+`--allow run_command`.
+
+### Checkpoints and undo
+
+A checkpoint is made before each call that could change files:
+
+| Call | What is saved | What changed |
+|---|---|---|
+| `edit_file`, `write_file` | That file, and which of its directories didn't exist | Compared afterwards |
+| `run_command` | The whole workspace | Compared afterwards |
+
+Derrick doesn't try to tell which commands are dangerous. `rm` can be spelled in endless ways, or hidden
+in a script, so every command is treated as if it could delete everything. Most take little time to save,
+because files that look unchanged since last time (by size, times and inode) aren't read again.
+
+If a workspace is over the limits in `checkpoints` in the config, or has files that can't be read or
+copied, a command there couldn't be undone, so needs `filesystem.irreversible`.
+
+**Storage.** Which files, whether they existed, and what became of them are in the database, with the ID
+of the operation's audit log entry. Their contents are in `~/.local/share/derrick/checkpoints`, named by
+hash, and only the user can read them. They aren't in the database, because they can be large and
+because the audit log shouldn't hold them. The newest 50 checkpoints of each workspace are kept.
+Contents no longer needed are removed after a day.
+
+**Undoing** is done by `execution`, when an interface asks. It isn't a tool, so a model can't. It:
+
+1. finds the workspace's latest checkpoint that would change something, from any conversation;
+2. compares each file with how the operation left it. Any difference is a conflict;
+3. shows the user, who decides. Conflicts are left alone unless the user agrees to lose the later change;
+4. records the decision in the audit log. If that fails, it stops;
+5. checks each file again, then changes it. Files are replaced in one step, from a copy whose hash has
+   been checked, so a failure leaves the original. It carries on after failures, and reports them.
+   Undoing again tries those again.
+
+It never follows links, so can't reach outside the workspace. It never touches `.git`, `DERRICK.md` or
+files that hold secrets, which are never copied either. Nor are sensitive files when a command runs,
+since commands see them as empty, unless the config lets commands see them.
+
+**Several Derrick processes** in one workspace take turns: each operation, and each undo, holds a lock
+on the workspace (a file lock in the checkpoints directory). Otherwise one's changes could be taken for
+another's command's, and undone with it. Waiting can be cancelled, and if the lock can't be made the
+operation doesn't run.
+
+If Derrick is killed during an operation, it can't tell that operation's changes from anyone else's.
+Undoing then treats all of them as conflicts.
+
+What undoing does **not** do:
+
+- Make commands safe. It can't undo anything but changes to files in the workspace.
+- Tell who changed a file. A file the user, or any program but Derrick, edits while a command runs
+  counts as changed by the command.
+- Put back owners, modification times or extended attributes. Permissions are put back.
+- Undo `.git`, or files that hold secrets, if a command moved the directory they are in.
+- Hide secrets that Derrick doesn't recognize. Checkpoints copy those, like any file.
 
 ### Audit log
 
 `~/.local/share/derrick/derrick.db` records each call's arguments, decision and result, but not its
 output. Arguments can include file contents, so only the user can read the file.
+`derrick audit` shows it, each call summarized in a line.
 
 ## Calling models
 
@@ -166,6 +275,18 @@ The router:
 
 Config can correct any of these for a model. Adapters turn every failure into a
 `ProviderError`. Models' reasoning text is ignored for now.
+
+| Kind | From | Retried |
+|---|---|---|
+| Authentication | 401, 403, no key | No |
+| Quota used up | 402, or 429 whose message mentions quota, credits, billing or a daily limit | No |
+| Rate limited | Other 429s | Yes, waiting longer |
+| Model not found | 404 or 400 whose message says the model doesn't exist | No |
+| Context too long | 413, or a message saying so | The runtime shortens the conversation |
+| Timeout, unavailable | 408, 5xx, connection failures including TLS | Yes |
+| Invalid request or response | Other 4xx, unreadable responses | Responses: by the runtime |
+
+`TaskFailed` carries the kind, so interfaces can say what to do about it.
 
 ## Contracts
 
@@ -213,16 +334,16 @@ their JSON Schema.
 | Threat | Defense |
 |---|---|
 | **Prompt injection:** content tells the model to do harm | Untrusted content never enters the system message. This does not stop injection, so permissions and the sandbox must hold even if the model is fully compromised. In a live test, `gpt-oss-20b` obeyed an instruction in a file and tried to delete another one |
-| **Dangerous commands** | Permission check, then sandbox. No sandbox, no terminal tools |
+| **Dangerous commands** | Permission check for each different command, then a checkpoint, then the sandbox. No sandbox, no terminal tools |
 | **Web page reaches the terminal** through the extension | The host limits browser tasks to browser-safe tools, whatever the client asks for |
 | **Escaping the workspace** by `..` or symlinks | Resolve and check the real path, then open it without following links |
-| **Stealing secrets** | The sandbox sees no API keys, and nothing in the home directory but development tools. Files that usually hold secrets can't be read, and well-known kinds of key are removed from what tools return. Secrets are kept out of logs, errors and events. Keys are only sent over HTTPS or to this machine |
-| **Malicious repository** changes a provider's URL to collect keys | Config and `.env` are never read from the workspace |
+| **Stealing secrets** | See [Secrets](#secrets). The sandbox sees no API keys, and nothing in the home directory but development tools. Keys are only sent over HTTPS or to this machine |
+| **Malicious repository** changes a provider's URL to collect keys | Config and keys are never read from the workspace |
 | **Sending data out** | No network in the sandbox by default. Network tools need permission |
 | **Other extensions** contacting the host | The native host manifest allows only Derrick's extension ID |
 | **Runaway tasks** | Iteration limits, timeouts and cancellation. Commands have limited memory, CPU, processes and disk |
 | **Disguised requests:** control codes or hidden characters in what a model wants to do | The CLI shows them as visible codes, and says when anything is cut short. What was typed before a question appeared doesn't answer it |
-| **Approval fatigue** | Requests show the exact action. "Allow for session" covers only that tool and permission |
+| **Approval fatigue** | Requests show the exact action. "Allow for session" covers only that tool and permission, and only one exact command |
 
 ### Sandbox
 
@@ -231,26 +352,63 @@ command has no network, environment variables or sight of other processes, and e
 killed when it ends. From the home directory it sees only programs: well-known development tools, and
 directories listed in `sandbox.programs`.
 
-**Secrets.** Files that usually hold secrets, such as `.env` and private keys, look empty to commands
-and can't be read or replaced by the file tools. `sandbox/secrets.py` lists them.
+**Git.** Commands can't see `.git`, because its history can hold secrets that were removed long ago,
+or never committed at all. Git's own commands therefore don't work in them; the `git` tool does instead.
+`sandbox.share_git: true` in the config gives commands `.git` back.
 
 **Limits.** A command may use a quarter of the machine's memory (at most 4 GB), half its CPU, 512
 processes and 512 MB of temporary files. It can't write a file over 1 GB, and is stopped if it
 leaves less than 1 GB of disk space. `systemd-run` applies the memory and process limits to the
 whole command. Without systemd, the memory limit is for each process instead.
 
-Every `.git` and the workspace's `DERRICK.md` are read-only. Otherwise a command could add a Git hook, which
+The workspace's `DERRICK.md` is read-only, and so is `.git` for the `git` tool. Otherwise a command could add a Git hook, which
 would run outside the sandbox the next time the user ran `git`, or give Derrick new instructions.
 
 What it does **not** do:
 
-- Recognize every secret. One in an ordinary file, in no well-known format, looks like other text.
-  Neither does it hide `.git`, so a secret that was once committed can be found there.
+- Recognize every secret. See [Secrets](#secrets).
 - Protect other files that run later, such as build scripts. Review changes before running them.
 - Stop a command creating a `.git` where there wasn't any.
 
-If it isn't available, tools that run code stay disabled. macOS and Windows
-therefore have no terminal tools until a sandbox is added for them.
+### Secrets
+
+`sandbox/secrets.py` decides what is a secret. There are three kinds of protection:
+
+| Kind | Such as | File tools | Commands, search and `git` |
+|---|---|---|---|
+| **Secret** | `.env`, `id_rsa`, `.ssh/`; any file holding a private key; other names (hard links) for these | Never read or changed | Look empty |
+| **Sensitive**: the name suggests secrets, in a settings file | `prod.yaml`, `credentials/`, `db_password`, anything in `.git` | Read only with permission, asked every time | Look empty, unless the config says `filesystem.sensitive: allow`. The `git` tool leaves out their changes |
+| **Ordinary** | Everything else | As usual | As usual |
+
+Whatever is read, Derrick removes what looks like a secret before the model, the audit log, a saved
+session or an error message sees it:
+
+- the user's own API keys, exactly, wherever they appear;
+- well-known kinds of key and token, such as OpenAI, Groq, GitHub, AWS, Google, Slack, Stripe and JSON
+  web tokens, and `Bearer` tokens;
+- passwords in URLs, and settings named like secrets (`password: x`, `"api_key": "x"`);
+- long base64, such as the lines of a private key;
+- other random-looking tokens of 24 characters or more. Words, even run together as names in code, are
+  left. On 5,000 files of code this caught about 80% of random tokens, and mistook 7 names for one.
+
+The same applies to what the user types, which is cleaned before it is saved or sent (the terminal
+says so), and to the model's answers before they are saved. The file tools refuse to write the
+placeholder back into a file, so a removed secret is never lost.
+
+It can't catch everything. What is missed reaches the model and the saved session:
+
+- A secret that looks like ordinary text, under an ordinary name (`login: hunter2`).
+- About one in five random tokens, and shorter ones.
+- A hard link to a secret file outside the workspace.
+- Streamed text as it appears on screen, as a secret could be split between pieces. The model has
+  never been shown a recognized one, so could only repeat one it wasn't shown.
+
+If it isn't available, tools that run code stay disabled.
+
+**Platforms.** Derrick needs Linux: bubblewrap, and the system calls that keep file tools and undo inside
+the workspace. On Windows it runs inside WSL2. `derrick` checks the platform before loading anything
+else, and on macOS or native Windows stops with an explanation rather than running with weaker
+protection.
 
 Some Linux systems restrict the user namespaces bubblewrap needs, so `derrick doctor` must test
 that it really works, not just that it is installed.
@@ -260,7 +418,7 @@ that it really works, not just that it is installed.
 ### Bottlenecks
 
 - **Context size.** Small local models fill up quickly. Tool output is truncated and marked
-  as such; budgeting and compression come in Milestone 6.
+  as such, and [old messages are left out](#long-conversations).
 - **SQLite writes.** Two processes may write at once. Use WAL mode, a busy timeout and short
   transactions.
 - **Event volume.** Streaming can outrun a slow interface. Waiting text is merged into one

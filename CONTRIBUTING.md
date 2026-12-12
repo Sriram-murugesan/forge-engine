@@ -1,5 +1,8 @@
 # Contributing
 
+Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md). To report a
+security vulnerability, don't open an issue: see [SECURITY.md](SECURITY.md).
+
 ## Setup
 
 Install [uv](https://docs.astral.sh/uv/), then:
@@ -35,9 +38,11 @@ To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
 **Security**
 - Treat model output, files, web pages and extension messages as untrusted.
 - Never run a tool except through `execution`.
-- Never commit, log or include credentials in errors. Use `.env` locally; git ignores it.
+- Never commit, log or include credentials in errors. Keep keys in your keychain or environment.
+  Tests use a fake keychain (`tests/fake_keyring.py`), so never touch yours.
 
 **Tests**
+- [TESTING.md](TESTING.md) says what is tested, and where. Keep it up to date.
 - Every change in behavior needs a test. Bug fixes need one that failed before the fix.
 - Unit tests go in `tests/unit`. Tests that cross modules or processes go in
   `tests/integration`, and full user journeys in `tests/e2e`. Create these when needed.
@@ -49,7 +54,27 @@ To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
 - New providers must pass `tests/integration/test_providers.py`. Add a dialect for them.
 
 **Documentation**
-- Update it in the same change as the code.
+- Update it in the same change as the code. Guides for users are in `docs/`; how Derrick works
+  inside is in ARCHITECTURE.md, and why, in DECISIONS.md.
+- Add what users will notice to the Unreleased section of CHANGELOG.md.
+
+## Releasing
+
+`derrick-engine` and `derrick-cli` are released together, with the same version. Nothing is
+published without the maintainer's approval. Before a release:
+
+1. Set the same `version` in both `packages/*/pyproject.toml`, and the CLI's `derrick-engine==`
+   pin to match. `tests/e2e/test_package.py` checks this.
+2. Run every check above, and the live tests with a free model.
+3. Build: `uv build --package derrick-engine -o dist && uv build --package derrick-cli -o dist`.
+4. Look at what is in each file in `dist/`, and install it in a clean environment:
+   `uv tool install --find-links dist derrick-cli`, then `derrick --version` and `derrick doctor`.
+5. In CHANGELOG.md, give the Unreleased section the version and date. For the first release, remove
+   the README's note that Derrick isn't on PyPI yet, replace the
+   **[contact to be decided before release]** placeholder in CODE_OF_CONDUCT.md with a real private
+   contact, turn on GitHub's private vulnerability reporting, which SECURITY.md relies on, and
+   rename the GitHub repository to `derrick-cli`, which the links in the packages already use.
+6. Publish the engine first, then the CLI, to TestPyPI and then PyPI.
 
 ## Pull requests
 

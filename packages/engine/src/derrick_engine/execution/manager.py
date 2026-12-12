@@ -3,29 +3,37 @@
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from time import monotonic
 from typing import Any
 
 from pydantic import ValidationError
 
+from derrick_engine.checkpoints import Checkpoint, CheckpointError, Checkpoints
 from derrick_engine.config import PermissionRule
 from derrick_engine.contracts import (
     AgentTask,
     ExecutionResult,
     ExecutionStatus,
     InvalidToolArgumentsError,
+    Permission,
     ToolCall,
     ToolCallContext,
     ToolDefinition,
 )
+from derrick_engine.memory import MemoryStore
 from derrick_engine.permissions import DecidedBy, PermissionManager
 from derrick_engine.sandbox import Sandbox, Workspace, WorkspaceError, remove_secrets
 from derrick_engine.storage import AuditDecision, AuditEntry, AuditLog
 from derrick_engine.tools import (
+    EditFile,
+    FindFiles,
+    Git,
     ListFiles,
     ReadFile,
+    Remember,
     RunCommand,
+    SearchFiles,
     Tool,
     ToolContext,
     ToolError,
@@ -36,12 +44,17 @@ from derrick_engine.tools import (
 
 logger = logging.getLogger(__name__)
 
+MAX_SUBJECT = 200
 
-def create_tools(sandbox: Sandbox | None) -> ToolRegistry:
-    """The built-in tools. Without a sandbox, none that run commands."""
-    registry = ToolRegistry([ListFiles(), ReadFile(), WriteFile()])
+
+def create_tools(sandbox: Sandbox | None, memory: MemoryStore | None = None) -> ToolRegistry:
+    """The built-in tools. Without a sandbox, none that run programs."""
+    registry = ToolRegistry([ListFiles(), FindFiles(), ReadFile(), EditFile(), WriteFile()])
     if sandbox is not None:
-        registry.register(RunCommand(sandbox))
+        for tool in (SearchFiles(sandbox), Git(sandbox), RunCommand(sandbox)):
+            registry.register(tool)
+    if memory is not None:
+        registry.register(Remember(memory))
     return registry
 
 
@@ -49,15 +62,23 @@ class ExecutionManager:
     """Implements `ToolExecutor`.
 
     For each call: find the tool, check the arguments, get permission, record the
-    decision, and only then run it. If the decision can't be recorded, it doesn't run.
+    decision, save the files it could change, and only then run it. If the decision can't
+    be recorded, or the files saved, it doesn't run.
     """
 
     def __init__(
-        self, *, registry: ToolRegistry, permissions: PermissionManager, audit: AuditLog
+        self,
+        *,
+        registry: ToolRegistry,
+        permissions: PermissionManager,
+        audit: AuditLog,
+        checkpoints: Checkpoints | None = None,
     ) -> None:
+        """Without `checkpoints`, nothing can be undone, so the user is always asked."""
         self._registry = registry
         self._permissions = permissions
         self._audit = audit
+        self._checkpoints = checkpoints
 
     def definitions(self, task: AgentTask) -> Sequence[ToolDefinition]:
         return tuple(
@@ -79,7 +100,7 @@ class ExecutionManager:
                 status=status,
                 output=remove_secrets(output.text) if output else "",
                 truncated=output.truncated if output else False,
-                error=error,
+                error=remove_secrets(error) if error else None,
                 duration_seconds=monotonic() - start,
             )
 
@@ -105,7 +126,9 @@ class ExecutionManager:
             await self._record(task, call, AuditDecision.INVALID, DecidedBy.RULE, error)
             return result(ExecutionStatus.ERROR, error=error)
 
-        definition = tool.definition
+        paths = tool.paths_changed(arguments)
+        definition = await self._check_undoable(task, tool.definition, workspace, paths)
+        definition = await self._check_sensitive(definition, workspace, tool.paths_read(arguments))
         answer = await self._permissions.authorize(
             task, definition, json.dumps(values, sort_keys=True), context.request_permission
         )
@@ -116,20 +139,100 @@ class ExecutionManager:
 
         context.started()
         try:
-            outcome = result(
-                **await self._run(
-                    tool,
-                    arguments,
-                    ToolContext(workspace, lambda text: context.progress(remove_secrets(text))),
-                    definition,
-                )
+            run = self._run(
+                tool,
+                arguments,
+                ToolContext(workspace, lambda text: context.progress(remove_secrets(text))),
+                definition,
             )
+            if (
+                self._checkpoints is None
+                or workspace is None
+                or paths == ()
+                or Permission.FILESYSTEM_IRREVERSIBLE in definition.permissions
+            ):
+                outcome = result(**await run)
+            else:
+                checkpoint = Checkpoint(
+                    operation_id=entry_id,
+                    task_id=task.id,
+                    session_id=task.session_id,
+                    workspace=workspace.root,
+                    tool=tool.name,
+                    subject=remove_secrets(tool.subject(arguments))[:MAX_SUBJECT],
+                    whole=paths is None,
+                )
+                outcome = result(
+                    **await self._run_undoably(run, self._checkpoints, checkpoint, workspace, paths)
+                )
         except asyncio.CancelledError:
             outcome = result(ExecutionStatus.CANCELLED, error="the task was stopped")
             await self._audit.record_result(entry_id, outcome)
             raise
         await self._audit.record_result(entry_id, outcome)
         return outcome
+
+    async def _check_sensitive(
+        self, definition: ToolDefinition, workspace: Workspace | None, paths: Sequence[str]
+    ) -> ToolDefinition:
+        """Reading a file that may hold secrets needs another permission."""
+        if workspace is None or not paths:
+            return definition
+        if not any(await asyncio.to_thread(lambda: [workspace.is_sensitive(p) for p in paths])):
+            return definition
+        needed = definition.permissions | {Permission.FILESYSTEM_SENSITIVE}
+        return definition.model_copy(update={"permissions": needed})
+
+    async def _check_undoable(
+        self,
+        task: AgentTask,
+        definition: ToolDefinition,
+        workspace: Workspace | None,
+        paths: Sequence[str] | None,
+    ) -> ToolDefinition:
+        """If a call couldn't be undone, it needs another permission."""
+        if workspace is None or paths == ():
+            return definition
+        if self._permissions.rule(task, definition) is PermissionRule.DENY:
+            return definition  # it won't run anyway
+        if self._checkpoints is not None:
+            problem = await self._checkpoints.problem(workspace, paths)
+            if problem is None:
+                return definition
+            logger.warning("%s can't be undone: %s", definition.name, problem)
+        needed = definition.permissions | {Permission.FILESYSTEM_IRREVERSIBLE}
+        return definition.model_copy(update={"permissions": needed})
+
+    async def _run_undoably(
+        self,
+        run: Coroutine[Any, Any, dict[str, Any]],
+        checkpoints: Checkpoints,
+        checkpoint: Checkpoint,
+        workspace: Workspace,
+        paths: Sequence[str] | None,
+    ) -> dict[str, Any]:
+        try:
+            async with checkpoints.lock(workspace):
+                try:
+                    await checkpoints.begin(checkpoint, workspace, paths)
+                except WorkspaceError as exc:
+                    return {"status": ExecutionStatus.ERROR, "error": str(exc)}
+                except CheckpointError as exc:
+                    error = f"not run, because it couldn't be undone: {exc}"
+                    return {"status": ExecutionStatus.ERROR, "error": error}
+                interrupted = True
+                try:
+                    outcome = await run
+                    interrupted = outcome["status"] is ExecutionStatus.TIMED_OUT
+                    return outcome
+                finally:
+                    await _finish(
+                        checkpoints.finish(checkpoint, workspace, interrupted=interrupted)
+                    )
+        except CheckpointError as exc:  # from locking; the rest are handled above
+            return {"status": ExecutionStatus.ERROR, "error": f"not run, because {exc}"}
+        finally:
+            run.close()  # in case it never started
 
     async def _run(
         self, tool: Tool[Any], arguments: Any, context: ToolContext, definition: ToolDefinition
@@ -166,17 +269,47 @@ class ExecutionManager:
             session_id=task.session_id,
             origin=task.origin.value,
             tool=call.name,
-            arguments=call.arguments_json,
+            # Not what the model sees, but secrets in it are best kept out of the log.
+            arguments=_without_secrets(call.arguments_json),
             decision=decision,
             decided_by=by.value,
-            error=error,
+            error=remove_secrets(error) if error else None,
         )
         await self._audit.record_decision(entry)
         return entry.id
 
 
+async def _finish(work: Coroutine[Any, Any, None]) -> None:
+    """Wait for something that must finish, even if the task is cancelled."""
+    task = asyncio.create_task(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait([task])
+        raise
+
+
 async def _open(task: AgentTask) -> Workspace | None:
     return await asyncio.to_thread(Workspace, task.workspace) if task.workspace else None
+
+
+def _without_secrets(arguments: str) -> str:
+    """Remove secrets from each value, as some are only recognized at the start of a line."""
+    try:
+        values = json.loads(arguments)
+    except (ValueError, RecursionError):
+        return remove_secrets(arguments)
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return remove_secrets(value)
+        if isinstance(value, dict):
+            return {remove_secrets(key): clean(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    return json.dumps(clean(values))
 
 
 def _explain(exc: ValidationError) -> str:

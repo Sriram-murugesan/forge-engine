@@ -22,6 +22,7 @@ from derrick_engine.contracts.commands import (
 from derrick_engine.contracts.events import (
     AGENT_EVENT_ADAPTER,
     AgentEvent,
+    ContextShortened,
     FailureReason,
     ModelCallCompleted,
     ModelCallFailed,
@@ -84,6 +85,7 @@ __all__ = [
     "AgentTask",
     "AssistantMessage",
     "CancelTask",
+    "ContextShortened",
     "Contract",
     "ExecutionResult",
     "ExecutionStatus",

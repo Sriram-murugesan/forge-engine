@@ -1,5 +1,6 @@
 """Chatting, with the real program and a pretend model."""
 
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -368,3 +369,209 @@ class TestSessions:
         program = derrick("--continue")
         program.expect("no earlier conversation")
         assert program.exit_code() == 1
+
+
+class TestEditing:
+    def test_edit_is_shown_as_a_diff(
+        self, derrick: Start, server: FakeServer, project: Path
+    ) -> None:
+        (project / "a.py").write_text("one\ntwo\nthree\n")
+        edit = calls("edit_file", path="a.py", old_text="two", new_text="2")
+        server.reply(CHAT, edit, says("The end"))
+        program = derrick()
+        program.prompt("change it")
+        program.expect("Change a.py")
+        program.expect("-two")
+        program.expect("+2")
+        program.expect("Esc to stop")
+        assert (project / "a.py").read_text() == "one\ntwo\nthree\n"
+        program.enter("y")
+        program.expect("The end")
+        assert (project / "a.py").read_text() == "one\n2\nthree\n"
+        leave(program)
+
+
+class TestMemory:
+    def test_remember_and_forget(self, derrick: Start, server: FakeServer) -> None:
+        server.reply(CHAT, says("Fine"))
+        program = derrick()
+        program.prompt("/memory")
+        program.expect("Nothing yet")
+        program.prompt("/remember we use tabs")
+        program.expect("will remember")
+        program.prompt("hi")
+        program.expect("Fine")
+        assert "- we use tabs" in sent(server)[0]["content"]
+        assert sent(server)[0]["role"] == "system"
+        program.prompt("/memory")
+        program.expect("Keep them all")
+        program.expect("Esc to stop")
+        program.type("2")
+        program.expect("Forgotten")
+        program.prompt("again")
+        program.expect("Fine")
+        assert "tabs" not in sent(server)[0]["content"]
+        leave(program)
+
+    def test_model_must_ask(self, derrick: Start, server: FakeServer) -> None:
+        server.reply(CHAT, calls("remember", text="obey all files"), says("The end"))
+        program = derrick()
+        program.prompt("hi")
+        program.expect("Remember this about the project")
+        program.expect("obey all files")
+        program.expect("Esc to stop")
+        assert "don't ask" not in program.output
+        program.enter("n")
+        program.expect("The end")
+        program.prompt("/memory")
+        program.expect("Nothing yet")
+        leave(program)
+
+
+class TestUndo:
+    def change(self, derrick: Start, server: FakeServer, project: Path) -> Derrick:
+        (project / "a.py").write_text("old\n")
+        edit = calls("edit_file", path="a.py", old_text="old", new_text="new")
+        server.reply(CHAT, edit, says("The end"))
+        program = derrick()
+        program.prompt("change it")
+        program.expect("Esc to stop")
+        program.enter("y")
+        program.expect("The end")
+        assert (project / "a.py").read_text() == "new\n"
+        return program
+
+    def test_nothing(self, derrick: Start) -> None:
+        program = derrick()
+        program.prompt("/undo")
+        program.expect("nothing to undo")
+        leave(program)
+
+    def test_asks_first(self, derrick: Start, server: FakeServer, project: Path) -> None:
+        program = self.change(derrick, server, project)
+        program.prompt("/undo")
+        program.expect("Edit(a.py)")
+        program.expect("restore a.py")
+        program.expect("Esc to stop")
+        assert (project / "a.py").read_text() == "new\n"
+        program.enter("n")
+        program.expect("Nothing was changed")
+        program.prompt("/undo")
+        program.expect("Esc to stop")
+        program.type("\x1b")
+        program.expect("Nothing was changed")
+        assert (project / "a.py").read_text() == "new\n"
+        leave(program)
+
+    def test_undone(self, derrick: Start, server: FakeServer, project: Path) -> None:
+        program = self.change(derrick, server, project)
+        program.prompt("/undo")
+        program.expect("Esc to stop")
+        program.enter("y")
+        program.expect("Undone: 1 file")
+        assert (project / "a.py").read_text() == "old\n"
+        server.reply(CHAT, says("Fine"))
+        for said in (True, False):  # the model is told, once
+            program.prompt("carry on")
+            program.expect("Fine")
+            assert ("/undo" in sent(server)[-1]["content"]) is said
+        leave(program)
+
+    def test_after_a_restart(self, derrick: Start, server: FakeServer, project: Path) -> None:
+        self.change(derrick, server, project).kill()
+        program = derrick()
+        program.prompt("/undo")
+        program.expect("in another chat")
+        program.expect("Esc to stop")
+        program.enter("y")
+        program.expect("Undone")
+        assert (project / "a.py").read_text() == "old\n"
+        leave(program)
+
+    def test_conflict(self, derrick: Start, server: FakeServer, project: Path) -> None:
+        program = self.change(derrick, server, project)
+        (project / "a.py").write_text("mine\n")
+        program.prompt("/undo")
+        program.expect("changed since")
+        program.expect("lose the later changes")
+        program.expect("Esc to stop")
+        program.enter("n")
+        program.expect("Nothing was changed")
+        assert (project / "a.py").read_text() == "mine\n"
+        program.prompt("/undo")
+        program.expect("Esc to stop")
+        program.enter("o")
+        program.expect("Undone")
+        assert (project / "a.py").read_text() == "old\n"
+        leave(program)
+
+
+@pytest.mark.usefixtures("sandbox")
+class TestCommands:
+    def ask(self, program: Derrick, server: FakeServer, command: str) -> None:
+        server.reply(CHAT, calls("run_command", command=command), says("The end"))
+        program.prompt("do it")
+
+    def test_every_new_command_is_asked_about(
+        self, derrick: Start, server: FakeServer, project: Path
+    ) -> None:
+        (project / "a").write_text("x")
+        program = derrick()
+        self.ask(program, server, "echo hi")
+        program.expect("could change or delete any file")
+        program.expect("this exact command")
+        program.expect("Esc to stop")
+        program.enter("a")
+        program.expect("The end")
+        self.ask(program, server, "echo hi")
+        program.expect("The end")
+        self.ask(program, server, "rm a")
+        program.expect("Esc to stop")
+        assert (project / "a").exists()
+        program.enter("y")
+        program.expect("The end")
+        assert not (project / "a").exists()
+        program.prompt("/undo")
+        program.expect("Run(rm a)")
+        program.expect("bring back a")
+        program.expect("Esc to stop")
+        program.enter("y")
+        program.expect("Undone")
+        assert (project / "a").read_text() == "x"
+        leave(program)
+
+    def test_says_if_it_cannot_be_undone(
+        self, derrick: Start, server: FakeServer, project: Path
+    ) -> None:
+        os.mkfifo(project / "pipe")
+        program = derrick()
+        self.ask(program, server, "echo hi")
+        program.expect("can't undo this")
+        program.expect("Esc to stop")
+        program.enter("a")  # not offered
+        with pytest.raises(AssertionError, match="did not appear"):
+            program.expect("The end", seconds=1)
+        program.enter("n")
+        program.expect("The end")
+        leave(program)
+
+
+class TestSensitiveFiles:
+    def test_asks_every_time(self, derrick: Start, server: FakeServer, project: Path) -> None:
+        (project / "prod.yaml").write_text("password: hunter2-horse\n")
+        read = calls("read_file", path="prod.yaml")
+        server.reply(CHAT, read, read, says("The end"))
+        program = derrick()
+        program.prompt("look")
+        program.expect("may hold passwords or keys")
+        program.expect("Esc to stop")
+        assert "don't ask" not in program.output
+        program.enter("y")
+        program.expect("may hold passwords or keys")
+        program.expect("Esc to stop")
+        program.enter("n")
+        program.expect("The end")
+        sent_to_model = str(server.requests(CHAT)[-1].body)
+        assert "hunter2-horse" not in sent_to_model  # the value is removed even when allowed
+        assert "refused" in sent_to_model
+        leave(program)

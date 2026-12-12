@@ -7,6 +7,7 @@ dependencies = ["derrick-cli", "derrick-engine"]
 
 [dependency-groups]
 dev = [
+    "hatchling>=1.25",
     "mypy>=1.11",
     "pytest>=8.3",
     "ruff>=0.6",
@@ -46,7 +47,12 @@ select = ["ASYNC", "B", "C4", "E", "F", "I", "N", "PTH", "RUF", "S", "SIM", "T20
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["packages/cli/src", "packages/engine/src", "tests"]
+files = ["benchmarks", "packages/cli/src", "packages/engine/src", "tests"]
 mypy_path = ["packages/cli/src", "packages/engine/src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# keyring's backends have untyped constructors; only tests create them.
+module = ["tests.conftest", "tests.fake_keyring", "tests.unit.test_credentials"]
+disallow_untyped_calls = false

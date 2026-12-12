@@ -58,12 +58,12 @@ class TestDatabase:
         connection = sqlite3.connect(tmp_path / "db")
         connection.execute("PRAGMA user_version = 99")
         connection.close()
-        with pytest.raises(StorageError, match="different version"):
+        with pytest.raises(StorageError, match="newer version of Derrick"):
             await Database.open(tmp_path / "db")
 
     async def test_file_that_is_not_a_database(self, tmp_path: Path) -> None:
         (tmp_path / "db").write_text("hello " * 1000)
-        with pytest.raises(StorageError, match="cannot open"):
+        with pytest.raises(StorageError, match="is damaged"):
             await Database.open(tmp_path / "db")
 
     async def test_two_writers(self, tmp_path: Path) -> None:

@@ -1,17 +1,22 @@
 import ast
 import io
 import json
+import sys
 from pathlib import Path
+from typing import Literal
 
 import pytest
-from derrick_cli.logo import WIDTH, logo
+from derrick_cli import start
+from derrick_cli.logo import logo
 from derrick_cli.markdown import MarkdownStream, SafeMarkdown
 from derrick_cli.models import UsageError, parse_model
 from derrick_cli.permission import _describe, summarize
+from derrick_cli.start import unsupported
 from derrick_cli.text import clean
 from derrick_engine.config import Config
 from derrick_engine.contracts import ModelRef, ToolCall
 from rich.console import Console
+from rich.text import Text
 
 from tests.unit.test_architecture import imported_names
 
@@ -23,6 +28,7 @@ MAY_IMPORT = {
     "contracts",
     "host",
     "instructions",
+    "memory",
     "runtime",
     "sandbox",
     "sessions",
@@ -142,10 +148,61 @@ class TestDescription:
         assert "extra: x" in [text for text, _ in _describe(call, None)[1]]
 
 
+def edit(workspace: Path, **arguments: object) -> str:
+    values = {"path": "a", "old_text": "two", "new_text": "2"} | arguments
+    call = ToolCall(id="c", name="edit_file", arguments_json=json.dumps(values))
+    title, lines = _describe(call, workspace)
+    return "\n".join([title, *(text for text, _ in lines)])
+
+
+def test_edits_are_shown_as_diffs(tmp_path: Path) -> None:
+    (tmp_path / "a").write_text("one\ntwo\ntwo\nthree\n")
+    assert "Change a" in edit(tmp_path)
+    assert "won't work: the old text appears 2 times" in edit(tmp_path)
+    assert "-two\n-two\n+2\n+2" in edit(tmp_path, replace_all=True)
+    # Anything unusual is shown as it is, as what it would do isn't certain.
+    for odd in ({"replace_all": "false"}, {"extra": 1}, {"path": "missing"}):
+        shown = edit(tmp_path, **odd)
+        assert "old_text: two" in shown
+        assert "new_text: 2" in shown
+
+
 def test_logo() -> None:
-    picture = logo(Console(color_system="truecolor", width=100, force_terminal=True))
-    if picture is None:
+    def draw(
+        width: int, height: int, colors: Literal["truecolor"] | None = "truecolor"
+    ) -> Text | None:
+        return logo(Console(color_system=colors, width=width, height=height, force_terminal=True))
+
+    def size(picture: Text | None) -> tuple[int, int]:
+        assert picture is not None
+        lines = picture.split("\n")
+        assert len({line.cell_len for line in lines}) == 1
+        return lines[0].cell_len, len(lines)
+
+    if draw(100, 50) is None:
         pytest.skip("there is no logo in this copy")
-    assert {len(line) for line in picture.plain.split("\n")} == {WIDTH}
-    assert logo(Console(color_system="truecolor", width=60, force_terminal=True)) is None
-    assert logo(Console(color_system=None, width=100)) is None
+    # It grows with the window, in both directions.
+    assert size(draw(122, 50)) > size(draw(100, 50))
+    assert size(draw(122, 50)) > size(draw(122, 16))
+    assert draw(60, 50) is None
+    assert draw(100, 50, None) is None
+
+
+class TestPlatform:
+    @pytest.mark.parametrize(
+        ("platform", "expected"),
+        [("linux", None), ("win32", "WSL2"), ("darwin", "macOS"), ("freebsd14", "freebsd14")],
+    )
+    def test_only_linux(self, platform: str, expected: str | None) -> None:
+        problem = unsupported(platform)
+        assert problem is None if expected is None else expected in (problem or "")
+
+    def test_stops_before_anything_else(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(sys, "platform", "win32")
+        with pytest.raises(SystemExit) as stopped:
+            start.main()
+        assert stopped.value.code == 1
+
+    def test_start_imports_nothing_of_derricks(self) -> None:
+        source = Path(start.__file__).read_text()
+        assert set(imported_names(source, "derrick_cli")) == {"sys", "derrick_cli.main"}

@@ -140,10 +140,135 @@ can draw, but not read keys.
 And ignores anything typed before it appeared. Otherwise, pressing Enter at the wrong moment could
 approve something the user hadn't read.
 
+## 036: Edits replace exact text
+`edit_file` takes the old text and the new, not line numbers or a patch, which models get wrong. The old
+text must appear exactly once, so an edit can't land in the wrong place.
+
+## 037: Searching uses Git, in a read-only sandbox
+`git grep` is on nearly every developer's machine, and knows which files to ignore. Python's own regular
+expressions can hang the whole program on a bad pattern, but a separate program can be stopped.
+
+## 038: The conversation is shortened only in what is sent
+Saved history stays complete, so a better way of shortening it can be used later, and nothing is lost if
+a summary is poor.
+
+## 039: Memories need the user's approval, every time
+They become instructions in every later conversation. Otherwise a hostile file could have the model
+remember something, and control it from then on.
+
+## 040: `derrick run` never asks
+It is for scripts, where nobody may be there. Anything that needs permission is refused unless the
+command line allowed it.
+
+## 041: Every command is treated as destructive
+Looking for `rm` misses scripts, other languages and redirection, and would give false confidence. So the
+whole workspace is saved before every command. The cost is time and disk space in large projects.
+
+## 042: Saved contents are files, not database rows
+They can be large, many are identical, and the audit log must not hold them. Naming each by its hash stores
+it once and shows if it's damaged.
+
+## 043: What can't be undone is always asked about
+Otherwise "don't ask again" in a small project would carry on silently once it had grown too big to save.
+
+## 044: `--yes` and "don't ask again" don't cover commands
+Permission to run one command isn't permission to run any. `--yes` covers edits, and "don't ask again"
+covers exactly the same command. This replaces part of 040, and makes existing scripts that rely on
+`--yes` to run commands add `--allow run_command`.
+
+## 045: Commands can't see `.git`
+A secret committed by mistake stays in Git's history, and one only added stays in its objects, where
+nothing can filter it out. Hiding `.git` is the only complete answer. The cost is that commands can't run
+Git, or tools that ask it for a version. The `git` tool, which can't show a file's contents by its hash,
+remains, and `sandbox.share_git` turns it back on.
+
+## 046: Files that may hold secrets need permission each time
+Nothing can tell for sure whether `prod.yaml` holds a password, so guessing either way is wrong. Asking
+every time means the user decides, with the file named. Allowing it in the config only lets commands see
+them, because a config setting isn't a decision about a particular file.
+
+## 047: Secrets are removed from the audit log
+It records what a model asked for, and a model may be tricked into repeating a secret. Arguments are
+cleaned value by value, as some secrets are only recognized at the start of a line.
+
+## 048: API keys are kept in the system's keychain
+A plain-text file readable only by the user still ends up in backups and is easy to copy by mistake.
+The `keyring` library uses the macOS Keychain, Windows Credential Manager or the Secret Service on
+Linux. Backends that keep keys in a file of their own, or nowhere, are refused, so there is never a
+silent fallback; environment variables are the alternative. A key is saved only once its provider
+accepts it. The old `.env` file is still read, so upgrading breaks nothing, with a warning and
+`derrick auth migrate`.
+
+## 049: `derrick setup` replaces `derrick init`
+It matches what the command does. `init` still works, hidden from help.
+
+## 050: Derrick processes take turns in a workspace
+A command's checkpoint compares the whole workspace before and after. A second Derrick writing a file
+meanwhile would have that file undone with the command, without a warning. A file lock per workspace
+makes them wait for each other. The user's own edits can't be locked out, which is documented.
+
+## 051: Linux only, with Windows through WSL2
+The sandbox and the safe file handling rely on Linux. Supporting other systems natively means new
+security-critical code that can't be tested here, so 1.0 refuses to start on them, and points Windows
+users to WSL2. Native Windows is planned for later.
+
+## 052: Secrets are removed from prompts, answers and random-looking tokens
+A user may paste a key into a chat. It would be saved, and sent to the provider. Derrick also knows
+the user's own keys exactly, so removes them wherever they appear, whatever they look like. Detecting
+unknown keys by randomness alone mistakes names in code for keys, so a token must also switch between
+upper case, lower case and digits more than words do. This was measured, not guessed, and is still
+not complete, which is documented.
+
+## 053: Upgrading the database: copied first, one transaction, never deleted
+Users keep their conversations across versions. A copy is made before each upgrade, so a mistake in
+one can be undone by hand. The upgrade itself is one transaction, so being killed halfway leaves the
+old database. A damaged database is reported, with how to keep it, never deleted or replaced: it may
+be the only copy of the user's work.
+
+## 054: A used-up allowance and a missing model are not retried
+Providers send both as ordinary errors, often 429 or 404. Retrying wastes the user's time and, for a
+quota, may cost money. They are told apart by the provider's message, which is only used to decide
+the kind.
+
+## 055: Secret patterns check candidates in code
+Conditions written into a regular expression as look-aheads made it scan a long line again from every
+position. A 100,000 character answer from a model took minutes. Each pattern now finds candidates in
+one pass, and code checks them.
+
+## 056: Two packages, released together, with bounded dependencies
+`derrick-cli` needs exactly the `derrick-engine` of the same version (`==`), because the engine's
+Python interface isn't stable yet and the two are only tested together. Every other dependency has
+an upper bound, so a new major version elsewhere can't break an installed Derrick, and its lower
+bound is tested: CI runs the tests with the oldest version of each that the packages accept. The
+packages say they need Linux, because that is where the sandbox works. A test builds both and checks
+what would be published, so that private files, such as the logo, can't be included by accident.
+
+## 057: The documentation is tested
+Guides that name a command, setting or page that doesn't exist mislead the people who most need
+them. A test checks that every link and anchor works, every `derrick` command and option and every
+`/` command in the guides exists, and every settings example is valid. The guides describe only what
+Derrick does now; plans are in the roadmap.
+
+## 058: `derrick run` exits with 3 when something was refused
+A script needs to know whether the work was done. When the model tries something that isn't
+allowed, it usually carries on and answers anyway, so exiting with 0 would report success for work
+that may be incomplete. 3 is used, rather than 1, so that scripts can tell "refused" from "failed".
+Both actions the user's flags didn't allow and actions the config denies count.
+
+## 059: The audit log can be read with `derrick audit`
+Users who want to check what Derrick did shouldn't need SQLite. The command only reads. It shows a
+one-line summary of each action, never file contents, which aren't recorded anyway, and shows what
+a model wrote with control codes made visible, like everything else from a model.
+
+## 060: The repository is called derrick-cli
+It was still called forge-engine. Using the name of the package people install makes the project
+easier to find, and the links in the packages and documentation already point there. The
+repository on GitHub has to be renamed before those links work.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead
   of being cut. They appear in its source code but not its documentation, so need a live test.
 - **Name availability.** Alibaba has an older container tool called Derrick, which also uses a
-  `derrick` command. Whether the package names are free on PyPI has not been checked. Decide
-  before the first release.
+  `derrick` command. On PyPI, `derrick` is taken by an unrelated project; `derrick-cli` and
+  `derrick-engine` were free on 2026-12-12, and are the names to publish under.

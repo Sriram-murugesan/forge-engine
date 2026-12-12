@@ -146,14 +146,20 @@ class FakeTools:
 
 class Harness:
     def __init__(
-        self, tmp_path: Path, *turns: Turn, tools: dict[str, Tool] | None = None, **options: Any
+        self,
+        tmp_path: Path,
+        *turns: Turn,
+        tools: dict[str, Tool] | None = None,
+        attempts: int = 1,
+        **options: Any,
     ) -> None:
         self.model = ScriptedModel(turns)
         self.tools = FakeTools(tools or {})
         self.user_directory = tmp_path
         settings: dict[str, Any] = {"origin": TaskOrigin.CLI} | options
+        retry = RetrySettings(max_attempts=attempts, base_delay_seconds=0)
         self.runtime = AgentRuntime(
-            models=ModelRouter([self.model], retry=RetrySettings(max_attempts=1)),
+            models=ModelRouter([self.model], retry=retry),
             tools=self.tools,
             user_directory=tmp_path,
             **settings,

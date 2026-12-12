@@ -3,7 +3,6 @@
 import asyncio
 import codecs
 import logging
-import os
 import shutil
 from asyncio.subprocess import DEVNULL, PIPE, STDOUT, Process
 from collections import deque
@@ -16,13 +15,8 @@ from typing import Self
 
 from derrick_engine.sandbox.limits import Limits
 from derrick_engine.sandbox.programs import Programs, find_programs
-from derrick_engine.sandbox.secrets import is_secret_directory, is_secret_file
-from derrick_engine.sandbox.workspace import (
-    PROTECTED_NAMES,
-    PROTECTED_PATHS,
-    Workspace,
-    WorkspaceError,
-)
+from derrick_engine.sandbox.scan import PROTECTED_NAMES, Found, Identity, scan
+from derrick_engine.sandbox.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +37,6 @@ _SYSTEM_FILES = (
 _PATH = "/usr/local/bin:/usr/bin:/bin"
 _CHECK_TIMEOUT = 10
 _DISK_CHECK_SECONDS = 0.5
-_MAX_HIDDEN = 1000
-_MAX_KEY_BYTES = 1_000_000
 
 
 @dataclass(frozen=True)
@@ -66,14 +58,32 @@ class Sandbox:
     """
 
     def __init__(
-        self, bubblewrap: str, limits: Limits | None = None, programs: Programs | None = None
+        self,
+        bubblewrap: str,
+        limits: Limits | None = None,
+        programs: Programs | None = None,
+        *,
+        share_git: bool = False,
+        share_sensitive: bool = False,
     ) -> None:
+        """Commands can't see `.git`, unless `share_git`, because it can hold secrets that were
+        committed in the past. Nor what files that may hold secrets contain, unless
+        `share_sensitive`.
+        """
         self._bubblewrap = bubblewrap
         self.limits = limits or Limits.detect(None)
         self._programs = programs or Programs()
+        self._share_git = share_git
+        self._share_sensitive = share_sensitive
 
     @classmethod
-    async def detect(cls, programs: Iterable[Path] = ()) -> Self | None:
+    async def detect(
+        cls,
+        programs: Iterable[Path] = (),
+        *,
+        share_git: bool = False,
+        share_sensitive: bool = False,
+    ) -> Self | None:
         """Return a sandbox, or None if one doesn't work on this machine.
 
         Bubblewrap can be installed but blocked by the system, so this tries it.
@@ -85,7 +95,7 @@ class Sandbox:
         found = await asyncio.to_thread(find_programs, programs)
         # The strongest limits come from systemd, but not every system has it.
         for limits in Limits.options(shutil.which("systemd-run", path=_TRUSTED_PATH)):
-            sandbox = cls(path, limits, found)
+            sandbox = cls(path, limits, found, share_git=share_git, share_sensitive=share_sensitive)
             if await sandbox._works():
                 if not limits.whole_command:
                     logger.warning("Only each process's memory is limited, not their total")
@@ -109,14 +119,24 @@ class Sandbox:
         command: str,
         workspace: Workspace,
         *,
+        writable: bool = True,
+        git: bool = False,
         max_output: int = 20_000,
         on_output: Callable[[str], None] = lambda text: None,
     ) -> CommandResult:
-        """Run a shell command. If cancelled, kills it and everything it started."""
-        found = await asyncio.to_thread(_scan, workspace.root)
+        """Run a shell command. If cancelled, kills it and everything it started.
+
+        Unless `writable`, it can only read the workspace. With `git`, it can read `.git`.
+        """
+        found = await asyncio.to_thread(scan, workspace.root)
         with _empty() as empty:
             return await self._run(
-                [*self._arguments(workspace, found, empty), "/bin/sh", "-c", command],
+                [
+                    *self._arguments(workspace, found, empty, writable, git),
+                    "/bin/sh",
+                    "-c",
+                    command,
+                ],
                 workspace.root,
                 _Output(max_output, on_output),
             )
@@ -165,7 +185,9 @@ class Sandbox:
             process.kill()
         return True
 
-    def _arguments(self, workspace: Workspace, found: "_Found", empty: Path) -> list[str]:
+    def _arguments(
+        self, workspace: Workspace, found: Found, empty: Path, writable: bool, git: bool
+    ) -> list[str]:
         root = str(workspace.root)
         search_path = ":".join([*map(str, self._programs.searched), _PATH])
         arguments = [
@@ -200,80 +222,30 @@ class Sandbox:
             arguments += ["--ro-bind-try", system_file, system_file]
         for program in self._programs.shared:
             arguments += ["--ro-bind-try", str(program), str(program)]
-        arguments += ["--bind", root, root]
+        arguments += ["--bind" if writable else "--ro-bind", root, root]
         for protected in found.protected:
-            arguments += ["--ro-bind", str(protected), str(protected)]
+            if protected.name in PROTECTED_NAMES and not (git or self._share_git):
+                # Its history can hold secrets, even ones that were never committed.
+                kind = "directory" if protected.is_dir() else "file"
+                arguments += ["--ro-bind", str(empty / kind), str(protected)]
+            else:
+                arguments += ["--ro-bind", str(protected), str(protected)]
         # A mount stays with its file, so renaming a parent directory uncovers nothing.
-        for file in found.secret_files:
+        emptied = [*found.secret_files, *([] if self._share_sensitive else found.sensitive_files)]
+        for file in emptied:
             arguments += ["--ro-bind", str(empty / "file"), str(file)]
         for hidden in found.secret_directories:
             arguments += ["--ro-bind", str(empty / "directory"), str(hidden)]
         return [*arguments, "--remount-ro", "/", "--chdir", root, "--", *self.limits.inner]
 
 
-@dataclass(frozen=True)
-class _Found:
-    """What needs special treatment in a workspace."""
+def find_hidden(workspace: Workspace, *, sensitive: bool = True) -> frozenset[Identity]:
+    """What commands can't change: secrets, and what could run outside the sandbox.
 
-    protected: Sequence[Path]
-    secret_files: Sequence[Path]
-    secret_directories: Sequence[Path]
-
-
-def _scan(root: Path) -> _Found:
-    """Search the whole workspace.
-
-    No directory is skipped, because a command could move a secret into it.
+    `sensitive` must match the sandbox's `share_sensitive`, inverted. Identified by device and
+    inode, so that they're recognized if a directory is renamed.
     """
-    # Each is mounted whole. Something inside a directory can't be protected alone,
-    # because the directory could be renamed and replaced.
-    protected = [path for name in PROTECTED_PATHS if _is_real(path := root / name)]
-    files: set[Path] = set()
-    directories: set[Path] = set()
-
-    for parent, subdirectories, names in os.walk(root):
-        here = Path(parent)
-        for name in PROTECTED_NAMES.intersection([*subdirectories, *names]):
-            if _is_real(path := here / name):
-                protected.append(path)
-        for name in (*subdirectories, *names):
-            if is_secret_file(name) or is_secret_directory(name):
-                # Links are followed, to hide what they lead to.
-                path = (here / name).resolve()
-                if path == root or not path.is_relative_to(root):
-                    continue  # outside, so not visible anyway
-                if path.is_file() and is_secret_file(name):
-                    files.add(path)
-                elif path.is_dir() and is_secret_directory(name):
-                    directories.add(path)
-            elif name.lower().endswith((".pem", ".key")) and _is_private_key(here / name):
-                files.add(here / name)
-        # Not searched further: already protected, or hidden.
-        subdirectories[:] = [
-            name
-            for name in subdirectories
-            if name not in PROTECTED_NAMES and here / name not in directories
-        ]
-    files = {file for file in files if not directories.intersection(file.parents)}
-    if len(files) + len(directories) + len(protected) > _MAX_HIDDEN:
-        raise WorkspaceError("the workspace has too many files that hold secrets to hide them all")
-    return _Found(protected, sorted(files), sorted(directories))
-
-
-def _is_real(path: Path) -> bool:
-    return path.exists() and not path.is_symlink()
-
-
-def _is_private_key(path: Path) -> bool:
-    """Tell private keys from certificates, which are public and often needed."""
-    if path.is_symlink() or not path.is_file():
-        return False
-    try:
-        with path.open("rb") as file:
-            data = file.read(_MAX_KEY_BYTES + 1)
-    except OSError:  # then the sandbox can't read it either
-        return False
-    return b"PRIVATE KEY" in data or len(data) > _MAX_KEY_BYTES
+    return scan(workspace.root).hidden(sensitive=sensitive)
 
 
 @contextmanager

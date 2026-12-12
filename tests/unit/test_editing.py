@@ -2,7 +2,13 @@ from pathlib import Path
 
 import pytest
 import yaml
-from derrick_engine.config import ConfigError, load_config, set_api_key, set_default_model
+from derrick_engine.config import (
+    ConfigError,
+    OpenAICompatibleSettings,
+    add_provider,
+    load_config,
+    set_default_model,
+)
 from derrick_engine.contracts import ModelRef
 
 MODEL = ModelRef(provider="groq", model="vendor/model:8b")
@@ -95,28 +101,44 @@ class TestDefaultModel:
         assert load_config(path).default_model == model
 
 
-class TestApiKey:
+class TestAddProvider:
+    LOCAL = OpenAICompatibleSettings(base_url="http://localhost:1234/v1")
+    KEYED = OpenAICompatibleSettings(base_url="https://example.com/v1", api_key_env="EXAMPLE_KEY")
+
     @pytest.mark.parametrize(
-        ("old", "new"),
+        "old",
         [
-            ("", "A=new\n"),
-            ("B=1", "B=1\nA=new\n"),
-            ("# c\nA=old\nB=1\n", "# c\nA=new\nB=1\n"),
-            ("export A='old'\n", "A=new\n"),
-            ("AA=1\nBA=2\n", "AA=1\nBA=2\nA=new\n"),
+            "",
+            "# mine\ndefault_model: {provider: groq, model: m}\n",
+            "providers:\n  other:\n    type: openai_compatible\n    base_url: https://o.example\n"
+            "# after\nretry: {max_attempts: 2}\n",
+            "providers:\n    other:\n        type: ollama\n",
         ],
     )
-    def test_saving(self, tmp_path: Path, old: str, new: str) -> None:
-        path = tmp_path / ".env"
+    def test_adds_and_keeps_the_rest(self, tmp_path: Path, old: str) -> None:
+        path = tmp_path / "config.yaml"
         path.write_text(old)
-        path.chmod(0o644)
-        set_api_key("A", "new", path)
-        assert path.read_text() == new
-        assert path.stat().st_mode & 0o777 == 0o600
+        add_provider("example", self.KEYED, path)
+        config = load_config(path)
+        assert config.providers["example"] == self.KEYED
+        assert all(line in path.read_text() for line in old.splitlines())
+        add_provider("local", self.LOCAL, path)
+        assert load_config(path).providers["local"] == self.LOCAL
+        assert load_config(path).providers["example"] == self.KEYED
 
-    @pytest.mark.parametrize("key", ["", "two words", "line\nB=1", "a#b", "a'b", "é"])
-    def test_impossible_key(self, tmp_path: Path, key: str) -> None:
-        with pytest.raises(ConfigError) as caught:
-            set_api_key("A", key, tmp_path / ".env")
-        assert not (tmp_path / ".env").exists()
-        assert not key or key not in str(caught.value)
+    def test_no_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.yaml"
+        add_provider("local", self.LOCAL, path)
+        assert load_config(path).providers["local"] == self.LOCAL
+
+    @pytest.mark.parametrize("name", ["groq", "ollama"])
+    def test_names_are_not_reused(self, tmp_path: Path, name: str) -> None:
+        with pytest.raises(ConfigError, match="already"):
+            add_provider(name, self.LOCAL, tmp_path / "config.yaml")
+
+    def test_unusual_layout(self, tmp_path: Path) -> None:
+        path = tmp_path / "config.yaml"
+        path.write_text("providers: {other: {type: ollama}}\n")
+        with pytest.raises(ConfigError, match="by hand"):
+            add_provider("local", self.LOCAL, path)
+        assert path.read_text() == "providers: {other: {type: ollama}}\n"

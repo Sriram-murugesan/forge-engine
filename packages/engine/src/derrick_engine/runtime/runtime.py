@@ -20,8 +20,10 @@ from derrick_engine.contracts import (
 )
 from derrick_engine.events import EventBus, Subscription
 from derrick_engine.instructions import InstructionError
+from derrick_engine.memory import MemoryProblem, MemoryStore
 from derrick_engine.providers import ModelRouter
 from derrick_engine.runtime.run import TaskRun, TaskStoppedError
+from derrick_engine.sandbox import remove_secrets
 from derrick_engine.sessions import Session, SessionError, SessionStore
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,7 @@ class AgentRuntime:
         origin: TaskOrigin,
         sessions: SessionStore | None = None,
         is_approved: Callable[[Path, str], bool] = lambda workspace, text: False,
+        memory: MemoryStore | None = None,
         user_directory: Path | None = None,
     ) -> None:
         """
@@ -58,6 +61,7 @@ class AgentRuntime:
         self._origin = origin
         self._store = sessions
         self._is_approved = is_approved
+        self._memory = memory
         self._user_directory = user_directory
         self._bus = EventBus()
         self._runs: dict[str, TaskRun] = {}
@@ -124,7 +128,8 @@ class AgentRuntime:
 
         task = AgentTask(
             session_id=command.session_id,
-            prompt=command.prompt,
+            # The user may paste a key by mistake. It would be saved, and sent to the provider.
+            prompt=remove_secrets(command.prompt),
             model=command.model,
             origin=self._origin,
             workspace=command.workspace,
@@ -136,6 +141,7 @@ class AgentRuntime:
             tools=self._tools,
             publish=self._bus.publish,
             is_approved=self._is_approved,
+            memory=self._memory,
             user_directory=self._user_directory,
         )
         self._runs[task.id] = run
@@ -169,8 +175,10 @@ class AgentRuntime:
             case TaskStoppedError() as error:
                 run.end_failed(error.reason, str(error))
             case ProviderError() as error:
-                run.end_failed(FailureReason.PROVIDER_ERROR, str(error))
+                run.end_failed(FailureReason.PROVIDER_ERROR, str(error), error.kind)
             case InstructionError() as error:
+                run.end_failed(FailureReason.INSTRUCTIONS, str(error))
+            case MemoryProblem() as error:
                 run.end_failed(FailureReason.INSTRUCTIONS, str(error))
             case SessionError() as error:
                 run.end_failed(FailureReason.SESSION, str(error))

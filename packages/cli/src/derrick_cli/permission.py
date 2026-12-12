@@ -4,8 +4,13 @@ import difflib
 import json
 from pathlib import Path
 
-from derrick_engine.contracts import InvalidToolArgumentsError, PermissionDecision, ToolCall
-from derrick_engine.sandbox import Workspace, WorkspaceError
+from derrick_engine.contracts import (
+    InvalidToolArgumentsError,
+    Permission,
+    PermissionDecision,
+    ToolCall,
+)
+from derrick_engine.sandbox import Workspace, WorkspaceError, replace_text
 from rich.panel import Panel
 from rich.text import Text
 
@@ -17,9 +22,14 @@ MAX_LINES = 30
 
 _NAMES = {
     "list_files": "List",
+    "find_files": "Find",
+    "search_files": "Search",
     "read_file": "Read",
+    "edit_file": "Edit",
     "write_file": "Write",
     "run_command": "Run",
+    "git": "Git",
+    "remember": "Remember",
 }
 _DECISIONS = {
     "y": PermissionDecision.ALLOW_ONCE,
@@ -32,22 +42,48 @@ type Line = tuple[str, str]
 
 
 async def ask_permission(
-    terminal: Terminal, call: ToolCall, workspace: Path | None
+    terminal: Terminal,
+    call: ToolCall,
+    workspace: Path | None,
+    permissions: frozenset[Permission] = frozenset(),
 ) -> PermissionDecision:
     """Show exactly what would happen, and ask.
 
     Anything cut short is said to be, so that nothing can hide at the end.
     """
     title, lines = _describe(call, workspace)
-    name = _NAMES.get(call.name, call.name)
+    destructive = Permission.FILESYSTEM_DESTROY in permissions
+    irreversible = Permission.FILESYSTEM_IRREVERSIBLE in permissions
+    sensitive = Permission.FILESYSTEM_SENSITIVE in permissions
+    again = "this exact command" if destructive else name_of(call.name)
     limit = MAX_LINES
     while True:
-        _show(terminal, title, lines, limit)
+        show_lines(terminal, title, lines, limit)
+        if sensitive:
+            terminal.say(
+                "This file may hold passwords or keys, which the model would see. Derrick asks "
+                "every time.",
+                "bold yellow",
+            )
+        if irreversible:
+            terminal.say(
+                "Derrick can't undo this. The project is too big to save a copy of first, or has "
+                "a file that can't be copied.",
+                "bold red",
+            )
+        elif destructive:
+            terminal.say(
+                "This could change or delete any file in the project. /undo can put files back, "
+                "but nothing else.",
+                "yellow",
+            )
         options = [
             ("y", "Yes"),
-            ("a", f"Yes, and don't ask about {name} again in this chat"),
+            ("a", f"Yes, and don't ask about {again} again in this chat"),
             ("n", "No"),
         ]
+        if call.name == "remember" or irreversible or sensitive:
+            del options[1]  # Derrick always asks
         if len(lines) > limit:
             options.append(("v", f"View all {len(lines)} lines first"))
         answer = await choose("Allow this?", options)
@@ -58,17 +94,22 @@ async def ask_permission(
 
 def summarize(call: ToolCall) -> str:
     """One line about a call, such as Read(main.py)."""
-    name = _NAMES.get(call.name, call.name)
+    name = name_of(call.name)
     try:
         values = call.parse_arguments()
     except InvalidToolArgumentsError:
         return name
-    first = next((str(v) for k, v in values.items() if k in ("command", "path") and v), "")
+    keys = ("command", "pattern", "path", "action", "text")
+    first = next((str(values[key]) for key in keys if values.get(key)), "")
     line = first.replace("\n", "↵ ")
     return f"{name}({line[:80]}{'…' if len(line) > 80 else ''})" if line else name
 
 
-def _show(terminal: Terminal, title: str, lines: list[Line], limit: int) -> None:
+def name_of(tool: str) -> str:
+    return _NAMES.get(tool, tool)
+
+
+def show_lines(terminal: Terminal, title: str, lines: list[Line], limit: int) -> None:
     body = Text("\n").join(Text(clean(text), style) for text, style in lines[:limit])
     if len(lines) > limit:
         body.append(f"\n… {len(lines) - limit} more lines", "bold yellow")
@@ -88,6 +129,20 @@ def _describe(call: ToolCall, workspace: Path | None) -> tuple[str, list[Line]]:
             if (old := _read(workspace, path)) is not None:
                 return f"Change {path}", _diff(old, content)
             return f"Write {path}", _plain(content)
+        case "edit_file", {
+            "path": str(path),
+            "old_text": str(old),
+            "new_text": str(new),
+            **rest,
+        } if rest.keys() <= {"replace_all"} and isinstance(rest.get("replace_all", False), bool):
+            if (text := _read(workspace, path)) is not None:
+                try:
+                    changed = replace_text(text, old, new, everywhere=bool(rest.get("replace_all")))
+                except WorkspaceError as exc:
+                    return f"Change {path}", [(f"This won't work: {exc}", "yellow")]
+                return f"Change {path}", _diff(text, changed)
+        case "remember", {"text": str(text), **rest} if not rest:
+            return "Remember this about the project, in every chat", _plain(text)
     # Text is shown as it is, not as JSON, because \n and \" are hard to read.
     fields = [
         f"{name}: {value if isinstance(value, str) else json.dumps(value)}"

@@ -42,9 +42,9 @@ class TimeoutSettings(Contract):
 
 
 class RetrySettings(Contract):
-    max_attempts: int = Field(default=3, ge=1, le=10)
+    max_attempts: int = Field(default=5, ge=1, le=10)
     base_delay_seconds: float = Field(default=0.5, ge=0)
-    max_delay_seconds: float = Field(default=30, ge=0)
+    max_delay_seconds: float = Field(default=60, ge=0)
     """If a provider asks for a longer wait than this, the request fails instead."""
 
 
@@ -121,6 +121,15 @@ def _default_permissions() -> dict[Permission, PermissionRule]:
 class SandboxSettings(Contract):
     programs: tuple[Path, ...] = ()
     """Directories of programs that commands may use, besides the system's and well-known tools."""
+    share_git: bool = False
+    """Let commands read `.git`. Its history can hold secrets, even ones that were removed."""
+
+
+class CheckpointSettings(Contract):
+    """Commands in a project bigger than this can't be undone, so always need permission."""
+
+    max_megabytes: int = Field(default=500, gt=0)
+    max_files: int = Field(default=50_000, gt=0)
 
 
 def _default_providers() -> dict[str, Any]:
@@ -139,6 +148,7 @@ class Config(Contract):
     permissions: dict[Permission, PermissionRule] = Field(default_factory=_default_permissions)
     """Added to the defaults: reading files is allowed, and anything else asks."""
     sandbox: SandboxSettings = SandboxSettings()
+    checkpoints: CheckpointSettings = CheckpointSettings()
 
     @model_validator(mode="after")
     def _keep_default_permissions(self) -> Self:
