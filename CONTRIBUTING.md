@@ -72,8 +72,7 @@ published without the maintainer's approval. Before a release:
 5. In CHANGELOG.md, give the Unreleased section the version and date. For the first release, remove
    the README's note that Derrick isn't on PyPI yet, replace the
    **[contact to be decided before release]** placeholder in CODE_OF_CONDUCT.md with a real private
-   contact, turn on GitHub's private vulnerability reporting, which SECURITY.md relies on, and
-   rename the GitHub repository to `derrick-cli`, which the links in the packages already use.
+   contact, and turn on GitHub's private vulnerability reporting, which SECURITY.md relies on.
 6. Once that is merged into `main`, tag the merge commit with the version and push the tag:
    `git tag v1.0.0rc1 && git push origin v1.0.0rc1`.
 
@@ -84,8 +83,8 @@ new version.
 
 ### Setting up publishing, once
 
-Publishing uses PyPI's trusted publishing, so no password or token is kept anywhere. Do this after
-renaming the repository, because PyPI checks its name:
+Publishing uses PyPI's trusted publishing, so no password or token is kept anywhere. PyPI checks
+the repository's name, so do this again if it is ever renamed:
 
 1. On both pypi.org and test.pypi.org, add a "pending publisher" for each of `derrick-engine` and
    `derrick-cli`: owner `Sriram-murugesan`, repository `derrick-cli`, workflow `release.yml`, and
