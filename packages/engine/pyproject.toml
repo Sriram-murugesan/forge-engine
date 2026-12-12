@@ -12,6 +12,7 @@ requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.20,<1",
     "httpx>=0.29,<1",
+    "keyring>=25.7,<26",
     "openai>=3.66,<4",
     "pydantic>=2.9,<3",
     "python-dotenv>=1.2,<2",

@@ -16,7 +16,7 @@ You need [uv](https://docs.astral.sh/uv/) and, to let Derrick run commands on Li
 
 ```bash
 uv tool install --editable packages/cli
-derrick init    # choose a model
+derrick setup   # choose a provider and model, and save your API key
 ```
 
 Then, in a project's folder, run `derrick`.
@@ -62,10 +62,21 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for all the checks.
 
 ## Configuration
 
-`derrick init` covers the basics. Settings live in `~/.config/derrick/`:
+`derrick setup` covers the basics. Settings live in `~/.config/derrick/config.yaml`; start from
+[config.example.yaml](config.example.yaml). `derrick config` shows them.
 
-- `config.yaml`: providers and models. Start from [config.example.yaml](config.example.yaml).
-- `.env`: API keys. Start from [.env.example](.env.example).
+API keys are never kept in a file. Derrick looks for each one in this order:
+
+1. An environment variable, such as `GROQ_API_KEY` or `OPENROUTER_API_KEY`. Use this for scripts
+   and CI.
+2. Your system's keychain, where `derrick setup` and `derrick auth login PROVIDER` save it, once
+   the provider has accepted it.
+3. `~/.config/derrick/.env`, where versions before 1.0 kept keys as plain text. Derrick warns about
+   it, and `derrick auth migrate` moves the keys to the keychain.
+
+If there is no keychain, as on many servers, Derrick says so and you use environment variables; it
+never falls back to a file. `derrick auth status` shows where each key is, never the key itself, and
+`derrick auth logout PROVIDER` forgets one. `derrick providers test` checks that they work.
 
 ## Documentation
 

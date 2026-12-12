@@ -2,8 +2,10 @@ from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from pydantic import SecretStr
+
 from derrick_engine.checkpoints import Checkpoints
-from derrick_engine.config import Config, PermissionRule, load_api_keys
+from derrick_engine.config import Config, PermissionRule, key_names, load_api_keys
 from derrick_engine.contracts import (
     ModelCapabilities,
     ModelRef,
@@ -55,6 +57,20 @@ class Engine:
     async def capabilities(self, model: ModelRef) -> ModelCapabilities:
         """What a model supports. Raises `ProviderError`."""
         return await self._models.capabilities(model.provider, model.model)
+
+
+async def try_provider(
+    config: Config, provider: str, *, key: SecretStr | None = None
+) -> Sequence[str]:
+    """The models a provider offers, using `key` if given, which needn't be saved yet.
+
+    Needs no database or sandbox. Raises `ProviderError`.
+    """
+    keys = load_api_keys(config)
+    if key is not None and (name := key_names(config).get(provider)):
+        keys = keys | {name: key}
+    async with create_router(config, keys) as router:
+        return await router.list_models(provider)
 
 
 @asynccontextmanager

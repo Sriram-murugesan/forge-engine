@@ -1,44 +1,60 @@
 """First-time setup."""
 
+import re
+
 from derrick_engine.config import (
     Config,
     OllamaSettings,
+    OpenAICompatibleSettings,
     ProviderSettings,
-    load_api_keys,
+    add_provider,
+    find_api_keys,
+    key_names,
     load_config,
-    set_api_key,
     set_default_model,
 )
-from derrick_engine.contracts import ModelRef, TaskOrigin
-from derrick_engine.host import open_engine
+from derrick_engine.contracts import ModelRef, ProviderError, TaskOrigin
+from derrick_engine.host import open_engine, try_provider
+from pydantic import ValidationError
 
+from derrick_cli.auth import explain, log_in, warn_about_old_file
 from derrick_cli.models import UsageError
 from derrick_cli.terminal import Terminal
 
 _MAX_SHOWN = 30
+_ANOTHER = "another"
 
 
 async def set_up(terminal: Terminal) -> None:
-    """Help the user choose a model, and save their choice."""
+    """Help the user choose a provider and model, and save their choice."""
     config = load_config()
+    terminal.say("Welcome to Derrick.", "bold")
+    terminal.say("Press Ctrl+C to stop at any time, and set up later with: derrick setup", "dim")
+    warn_about_old_file(terminal, config)
+    terminal.say()
     terminal.say("Which provider do you want to use?", "bold")
-    keys = load_api_keys(config)
+    found = set(find_api_keys(config))
     names = list(config.providers)
     for number, name in enumerate(names, 1):
-        terminal.say(f"{number}. {name} ({_describe(config.providers[name], set(keys))})", indent=2)
-    provider = _pick(terminal, names)
+        terminal.say(f"{number}. {name} ({_describe(config.providers[name], found)})", indent=2)
+    terminal.say(f"{len(names) + 1}. Another OpenAI-compatible provider", indent=2)
+    provider = _pick(terminal, [*names, _ANOTHER])
+    if provider == _ANOTHER:
+        provider = _add_provider(terminal, config)
+        config = load_config()
 
-    key_name = _key_name(config.providers[provider])
-    if key_name and key_name not in keys:
-        key = terminal.ask_secret(f"Paste your {provider} API key (it won't be shown): ").strip()
-        set_api_key(key_name, key)
-        terminal.say("Saved, where only you can read it.", "dim")
+    key_name = key_names(config).get(provider)
+    if key_name and key_name not in find_api_keys(config):
+        await log_in(terminal, config, provider)
 
+    try:
+        models = sorted(await try_provider(config, provider))
+    except ProviderError as exc:
+        raise UsageError(explain(exc)) from None
+    if not models:
+        raise UsageError(_no_models(config, provider))
+    model = ModelRef(provider=provider, model=_pick_model(terminal, models))
     async with open_engine(config, TaskOrigin.CLI) as engine:
-        models = sorted(await engine.list_models(provider))
-        if not models:
-            raise UsageError(_no_models(config, provider))
-        model = ModelRef(provider=provider, model=_pick_model(terminal, models))
         capabilities = await engine.capabilities(model)
     set_default_model(model)
     terminal.say(f"Derrick will use {provider}/{model.model}.", "green")
@@ -50,17 +66,39 @@ async def set_up(terminal: Terminal) -> None:
     terminal.say("To start, go to a project folder and run: derrick")
 
 
-def _describe(settings: ProviderSettings, keys: set[str]) -> str:
+def _describe(settings: ProviderSettings, found: set[str]) -> str:
     if isinstance(settings, OllamaSettings):
         return "on this computer"
-    name = _key_name(settings)
+    name = settings.api_key_env
     if name is None:
         return settings.base_url
-    return "API key found" if name in keys else "needs an API key"
+    return "API key found" if name in found else "needs an API key"
 
 
-def _key_name(settings: ProviderSettings) -> str | None:
-    return None if isinstance(settings, OllamaSettings) else settings.api_key_env
+def _add_provider(terminal: Terminal, config: Config) -> str:
+    """Ask about a provider with an OpenAI-style API, and add it to the settings."""
+    while True:
+        name = terminal.ask("A short name for it, such as lmstudio: ").strip()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+            terminal.say("Use lower-case letters, digits, - and _.", "yellow")
+        elif name in config.providers:
+            terminal.say(f"There is already a provider called {name}.", "yellow")
+        else:
+            break
+    while True:
+        url = terminal.ask("Its API address, such as https://example.com/v1: ").strip()
+        needs_key = terminal.ask("Does it need an API key? (y/n): ").strip().lower() == "y"
+        key_name = re.sub(r"\W", "_", name).upper() + "_API_KEY" if needs_key else None
+        try:
+            settings = OpenAICompatibleSettings(base_url=url, api_key_env=key_name)
+        except ValidationError as exc:
+            problem = exc.errors(include_url=False, include_input=False)[0]["msg"]
+            terminal.say(f"That won't work: {problem}", "yellow")
+            continue
+        break
+    add_provider(name, settings)
+    terminal.say(f"Added {name}.", "green")
+    return name
 
 
 def _no_models(config: Config, provider: str) -> str:

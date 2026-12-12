@@ -1,4 +1,4 @@
-"""Reads settings and API keys from disk and the environment.
+"""Reads settings from disk.
 
 Nothing is read from the current directory. If it were, a downloaded repository could
 redirect a provider's URL and collect the user's API keys.
@@ -7,14 +7,12 @@ Errors never quote file contents, in case someone puts a key in the wrong place.
 """
 
 import os
-from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
-from dotenv import dotenv_values
-from pydantic import SecretStr, ValidationError
+from pydantic import ValidationError
 
-from derrick_engine.config.settings import Config, OllamaSettings
+from derrick_engine.config.settings import Config
 
 
 class ConfigError(Exception):
@@ -55,37 +53,3 @@ def load_config(path: Path | None = None) -> Config:
             for error in exc.errors(include_url=False, include_input=False)
         )
         raise ConfigError(f"{path} is invalid: {problems}") from None
-
-
-def load_api_keys(
-    config: Config,
-    *,
-    env_file: Path | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> dict[str, SecretStr]:
-    """Find the API keys the config refers to, keyed by environment variable name.
-
-    The environment wins over `env_file`, which defaults to `.env` in the config
-    directory. Missing keys are left out. Keys are not added to the environment, where
-    programs run by tools could inherit them.
-    """
-    environ = os.environ if environ is None else environ
-    env_file = env_file or config_dir() / ".env"
-    try:
-        from_file = dotenv_values(env_file, interpolate=False)
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"cannot read {env_file}: {type(exc).__name__}") from None
-
-    keys: dict[str, SecretStr] = {}
-    for settings in config.providers.values():
-        if isinstance(settings, OllamaSettings) or settings.api_key_env is None:
-            continue
-        name = settings.api_key_env
-        key = (environ.get(name) or from_file.get(name) or "").strip()
-        if not key:
-            continue
-        # HTTP libraries quote invalid header values in their errors, exposing the key.
-        if not (key.isascii() and key.isprintable() and " " not in key):
-            raise ConfigError(f"{name} contains characters that cannot be in an API key")
-        keys[name] = SecretStr(key)
-    return keys

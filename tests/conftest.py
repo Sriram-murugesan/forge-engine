@@ -1,8 +1,13 @@
 import os
 from pathlib import Path
 
+import keyring
 import pytest
 from derrick_engine.sandbox import Sandbox
+
+from tests.fake_keyring import FileKeyring
+
+ROOT = Path(__file__).parents[1]
 
 
 @pytest.fixture
@@ -17,6 +22,12 @@ def private_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.M
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     monkeypatch.setenv("XDG_DATA_HOME", str(home / ".local/share"))
+    # And from their keychain, here and in programs that tests start.
+    keyring.set_keyring(FileKeyring())
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "tests.fake_keyring.FileKeyring")
+    monkeypatch.setenv(
+        "PYTHONPATH", os.pathsep.join(filter(None, [os.environ.get("PYTHONPATH"), str(ROOT)]))
+    )
     return home
 
 

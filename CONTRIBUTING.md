@@ -35,7 +35,8 @@ To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
 **Security**
 - Treat model output, files, web pages and extension messages as untrusted.
 - Never run a tool except through `execution`.
-- Never commit, log or include credentials in errors. Use `.env` locally; git ignores it.
+- Never commit, log or include credentials in errors. Keep keys in your keychain or environment.
+  Tests use a fake keychain (`tests/fake_keyring.py`), so never touch yours.
 
 **Tests**
 - Every change in behavior needs a test. Bug fixes need one that failed before the fix.

@@ -1,16 +1,16 @@
-"""Changes the user's config file and API keys."""
+"""Changes the user's config file."""
 
 import json
 import os
-import re
 import stat
 from pathlib import Path
 from uuid import uuid4
 
 import yaml
-from dotenv import dotenv_values
+from pydantic import ValidationError
 
 from derrick_engine.config.loading import ConfigError, config_dir, load_config
+from derrick_engine.config.settings import Config, OpenAICompatibleSettings
 from derrick_engine.contracts import ModelRef
 
 
@@ -39,7 +39,7 @@ def set_default_model(model: ModelRef, path: Path | None = None) -> None:
         raise ConfigError(f"{path} has an unusual layout, so change default_model by hand")
     if old and model.provider not in old.providers:
         raise ConfigError(f"there is no provider called {model.provider!r}")
-    _write(path, new)
+    write_file(path, new)
 
 
 def _find(text: str, key: str) -> tuple[int, int]:
@@ -56,27 +56,7 @@ def _find(text: str, key: str) -> tuple[int, int]:
     return 0, 0
 
 
-def set_api_key(name: str, key: str, path: Path | None = None) -> None:
-    """Save an API key in the user's `.env`, readable only by them."""
-    path = path or config_dir() / ".env"
-    if not re.fullmatch(r"[\x21-\x7e]+", key) or set(key) & set("'\"`\\#$"):
-        raise ConfigError("that doesn't look like an API key")
-    try:
-        text = path.read_text(encoding="utf-8") if path.exists() else ""
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"cannot read {path}: {type(exc).__name__}") from None
-    line = f"{name}={key}"
-    pattern = re.compile(rf"^[ \t]*(export[ \t]+)?{re.escape(name)}[ \t]*=.*$", re.MULTILINE)
-    if pattern.search(text):
-        new = pattern.sub(lambda _: line, text)
-    else:
-        new = (f"{text.rstrip()}\n" if text.strip() else "") + f"{line}\n"
-    _write(path, new, mode=0o600)
-    if dotenv_values(path, interpolate=False).get(name) != key:
-        raise ConfigError(f"{path} has an unusual layout, so add {name} by hand")
-
-
-def _write(path: Path, text: str, mode: int | None = None) -> None:
+def write_file(path: Path, text: str, mode: int | None = None) -> None:
     """Replace a file in one step. Links are followed, as some people link their config."""
     path = path.resolve()
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
@@ -94,3 +74,54 @@ def _write(path: Path, text: str, mode: int | None = None) -> None:
             temporary.unlink(missing_ok=True)
     except OSError as exc:
         raise ConfigError(f"cannot write {path}: {exc.strerror}") from None
+
+
+def add_provider(name: str, settings: OpenAICompatibleSettings, path: Path | None = None) -> None:
+    """Add an OpenAI-compatible provider, leaving the rest of the file as it is."""
+    path = path or config_dir() / "config.yaml"
+    old = load_config(path) if path.exists() else Config()
+    if name in old.providers:
+        raise ConfigError(f"there is already a provider called {name!r}")
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    values = settings.model_dump(mode="json", exclude_defaults=True) | {
+        "type": "openai_compatible",
+        "base_url": settings.base_url,
+    }
+    lines = [f"{json.dumps(name)}:"] + [
+        f"  {key}: {json.dumps(value)}" for key, value in values.items()
+    ]
+
+    _, end = _find(text, "providers")
+    if end == 0:
+        block = "\n".join(f"  {line}" for line in lines)
+        new = (f"{text.rstrip()}\n\n" if text.strip() else "") + f"providers:\n{block}\n"
+    else:
+        indent = _child_indent(text, "providers")
+        if indent is None:
+            raise ConfigError(f"{path} has an unusual layout, so add {name!r} by hand")
+        block = "\n".join(f"{' ' * indent}{line}" for line in lines)
+        new = f"{text[:end].rstrip()}\n{block}\n{text[end:].lstrip(chr(10))}"
+
+    try:
+        before, after = yaml.safe_load(text) or {}, yaml.safe_load(new)
+        expected = before | {"providers": (before.get("providers") or {}) | {name: values}}
+        Config.model_validate(after)
+    except (yaml.YAMLError, TypeError, AttributeError, ValidationError):
+        after, expected = None, {}
+    if after != expected:
+        raise ConfigError(f"{path} has an unusual layout, so add {name!r} by hand")
+    write_file(path, new)
+
+
+def _child_indent(text: str, key: str) -> int | None:
+    """The column of a top-level block mapping's own keys, or None if it isn't one."""
+    root = yaml.compose(text, Loader=yaml.SafeLoader)
+    if not isinstance(root, yaml.MappingNode):
+        return None
+    for name, value in root.value:
+        if name.value == key:
+            if isinstance(value, yaml.MappingNode) and not value.flow_style and value.value:
+                column: int = value.value[0][0].start_mark.column
+                return column
+            return None
+    return None

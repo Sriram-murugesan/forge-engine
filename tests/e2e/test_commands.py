@@ -5,10 +5,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import keyring
 import pytest
 import yaml
 
-from tests.e2e.conftest import CHAT, Start, calls, says
+from tests.e2e.conftest import CHAT, Derrick, Start, calls, says
+from tests.integration.dialects import to_json
 from tests.integration.fake_server import FakeServer, Reply
 
 
@@ -60,7 +62,7 @@ class TestDoctor:
 
     def test_no_model(self) -> None:
         result = run("doctor")
-        assert "derrick init" in result.stdout
+        assert "derrick setup" in result.stdout
         assert result.returncode == 1
 
     def test_missing_model(self, settings: Path) -> None:
@@ -89,7 +91,10 @@ class TestDoctor:
         assert result.returncode == 1
 
 
-class TestInit:
+MODELS = Reply(to_json({"data": [{"id": "m"}, {"id": "other"}]}))
+
+
+class TestSetup:
     @pytest.fixture
     def keyed(self, settings: Path, server: FakeServer) -> Path:
         provider = {
@@ -100,12 +105,7 @@ class TestInit:
         settings.write_text(yaml.safe_dump({"providers": {"fake": provider}}))
         return settings
 
-    def test_with_a_key(self, derrick: Start, keyed: Path, server: FakeServer) -> None:
-        program = derrick("init")
-        program.expect("Number: ")
-        program.enter("fake")
-        program.expect("API key")
-        program.enter("secret-key-123")
+    def choose_other(self, program: Derrick) -> None:
         program.expect("Which model?")
         program.enter("oth")
         program.expect("1. other")
@@ -114,30 +114,181 @@ class TestInit:
         program.expect("Derrick will use fake/other")
         assert program.exit_code() == 0
 
+    @pytest.mark.parametrize("command", ["setup", "init"])
+    def test_with_a_key(
+        self, derrick: Start, keyed: Path, server: FakeServer, private_home: Path, command: str
+    ) -> None:
+        program = derrick(command)
+        program.expect("Welcome to Derrick")
+        program.expect("Number: ")
+        program.enter("fake")
+        program.expect("API key")
+        program.enter("secret-key-123")
+        program.expect("accepted the key")
+        self.choose_other(program)
+
         assert "secret-key-123" not in program.output
-        env = keyed.parent / ".env"
-        assert env.read_text() == "TEST_KEY=secret-key-123\n"
-        assert env.stat().st_mode & 0o777 == 0o600
+        assert keyring.get_password("derrick", "TEST_KEY") == "secret-key-123"
+        assert not (keyed.parent / ".env").exists()
+        assert all(
+            "secret-key-123" not in path.read_bytes().decode(errors="replace")
+            for path in private_home.rglob("*")
+            if path.is_file() and path.name != ".test-keyring.json"
+        )
         assert yaml.safe_load(keyed.read_text())["default_model"]["model"] == "other"
         assert server.requests("/v1/models")[-1].headers["authorization"] == (
             "Bearer secret-key-123"
         )
 
-    def test_then_chat(
-        self, derrick: Start, settings: Path, server: FakeServer, private_home: Path
+    def test_a_refused_key_is_not_kept(
+        self, derrick: Start, keyed: Path, server: FakeServer
     ) -> None:
+        server.reply("/v1/models", Reply(status=401), MODELS)
+        program = derrick("setup")
+        program.expect("Number: ")
+        program.enter("fake")
+        program.expect("API key")
+        program.enter("wrong-key-456")
+        program.expect("refused that key")
+        assert keyring.get_password("derrick", "TEST_KEY") is None
+        program.expect("API key")
+        program.enter("right-key-789")
+        self.choose_other(program)
+        assert keyring.get_password("derrick", "TEST_KEY") == "right-key-789"
+        assert "wrong-key-456" not in program.output
+
+    def test_without_a_keychain(
+        self, derrick: Start, keyed: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")
+        program = derrick("setup")
+        program.expect("Number: ")
+        program.enter("fake")
+        program.expect("Set TEST_KEY instead")
+        assert program.exit_code() == 1
+        assert not (keyed.parent / ".env").exists()
+
+    def test_another_provider(self, derrick: Start, settings: Path, server: FakeServer) -> None:
+        settings.unlink()
+        program = derrick("setup")
+        program.expect("Another OpenAI-compatible provider")
+        program.expect("Number: ")
+        program.enter("4")
+        program.expect("name")
+        program.enter("fake")
+        program.expect("address")
+        program.enter(f"{server.url}/v1")
+        program.expect("API key? (y/n)")
+        program.enter("n")
+        program.expect("Added fake")
+        self.choose_other(program)
+        saved = yaml.safe_load(settings.read_text())
+        assert saved["providers"]["fake"] == {
+            "type": "openai_compatible",
+            "base_url": f"{server.url}/v1",
+        }
+
+    def test_then_chat(self, derrick: Start, settings: Path) -> None:
         settings.unlink()
         program = derrick()
-        program.expect("derrick init")
+        program.expect("derrick setup")
         assert program.exit_code() == 1
 
     def test_stopping_changes_nothing(self, derrick: Start, keyed: Path) -> None:
         before = keyed.read_text()
-        program = derrick("init")
+        program = derrick("setup")
         program.expect("Number: ")
         program.interrupt()
         assert program.exit_code() == 130
         assert keyed.read_text() == before
+
+    def test_needs_a_terminal(self) -> None:
+        result = run("setup")
+        assert result.returncode == 1
+        assert "GROQ_API_KEY" in result.stdout
+
+
+class TestAuth:
+    @pytest.fixture
+    def old_file(self, settings: Path) -> Path:
+        path = settings.parent / ".env"
+        path.write_text("# mine\nGROQ_API_KEY=old-key-321\nOTHER=1\n")
+        return path
+
+    def test_status_never_shows_keys(
+        self, settings: Path, old_file: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        keyring.set_password("derrick", "OPENROUTER_API_KEY", "chain-key-654")
+        result = run("auth", "status")
+        assert result.returncode == 0
+        assert "groq" in result.stdout and "plain-text file" in result.stdout
+        assert "openrouter" in result.stdout and "in your keychain" in result.stdout
+        monkeypatch.setenv("GROQ_API_KEY", "env-key-987")
+        assert "environment variable GROQ_API_KEY" in run("auth", "status").stdout
+        for command in (["auth", "status"], ["config"], ["config", "show"], ["providers", "list"]):
+            output = run(*command)
+            for key in ("old-key-321", "chain-key-654", "env-key-987"):
+                assert key not in output.stdout + output.stderr
+
+    def test_migrate(self, settings: Path, old_file: Path) -> None:
+        result = run("auth", "migrate")
+        assert "GROQ_API_KEY" in result.stdout
+        assert "old-key" not in result.stdout
+        assert keyring.get_password("derrick", "GROQ_API_KEY") == "old-key-321"
+        assert old_file.read_text() == "# mine\nOTHER=1\n"
+
+    def test_logout_keeps_other_providers(self, settings: Path) -> None:
+        keyring.set_password("derrick", "GROQ_API_KEY", "a")
+        keyring.set_password("derrick", "OPENROUTER_API_KEY", "b")
+        assert "no longer has" in run("auth", "logout", "groq").stdout
+        assert keyring.get_password("derrick", "GROQ_API_KEY") is None
+        assert keyring.get_password("derrick", "OPENROUTER_API_KEY") == "b"
+        assert "had no API key" in run("auth", "logout", "groq").stdout
+
+    @pytest.mark.parametrize("provider", ["ollama", "nope"])
+    def test_logout_of_something_impossible(self, settings: Path, provider: str) -> None:
+        result = run("auth", "logout", provider)
+        assert result.returncode == 1
+
+    def test_login_needs_a_terminal(self, settings: Path) -> None:
+        assert run("auth", "login", "groq").returncode == 1
+
+    def test_warns_about_the_old_file(
+        self, old_file: Path, server: FakeServer, project: Path
+    ) -> None:
+        server.reply(CHAT, says("Done"))
+        warning = "derrick auth migrate"
+        assert warning in " ".join(run("run", "-w", str(project), "hi").stderr.split())
+        run("auth", "migrate")
+        assert warning not in " ".join(run("run", "-w", str(project), "hi").stderr.split())
+
+
+@pytest.mark.usefixtures("settings")
+class TestProviders:
+    def test_list(self) -> None:
+        result = run("providers", "list")
+        assert "fake (default)" in result.stdout
+        assert "needs no API key" in result.stdout
+        assert "no API key (run: derrick auth login groq" in result.stdout
+
+    def test_test(self, server: FakeServer) -> None:
+        result = run("providers", "test", "fake")
+        assert (result.returncode, "✓ fake works, with 2 models" in result.stdout) == (0, True)
+        server.reply("/v1/models", Reply(status=401))
+        result = run("providers", "test", "fake")
+        assert result.returncode == 1
+        assert "derrick auth status" in result.stdout
+
+    def test_missing_key(self) -> None:
+        result = run("providers", "test", "groq")
+        assert result.returncode == 1
+        assert "GROQ_API_KEY" in result.stdout
+
+
+def test_version() -> None:
+    result = run("--version")
+    assert result.returncode == 0
+    assert result.stdout.startswith("derrick ")
 
 
 @pytest.mark.usefixtures("settings")
@@ -151,7 +302,7 @@ class TestOthers:
         monkeypatch.setenv("GROQ_API_KEY", "secret-key-123")
         result = run("config")
         assert "default_model" in result.stdout
-        assert "found: GROQ_API_KEY" in result.stdout
+        assert "derrick auth status" in result.stdout
         assert "secret-key-123" not in result.stdout
 
     def test_chat_needs_a_terminal(self) -> None:

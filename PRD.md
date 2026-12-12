@@ -46,7 +46,7 @@ and decide for themselves how to let a model run commands safely.
 | R13 | Offer a browser side panel that uses the local runtime | 7 |
 | R14 | Connect to MCP servers | 8 |
 
-Commands: `derrick`, `derrick init`, `derrick chat`, `derrick models list`,
+Commands: `derrick`, `derrick setup`, `derrick chat`, `derrick models list`,
 `derrick models use`, `derrick tools list`, `derrick sessions list`, `derrick config`, `derrick doctor` and
 `derrick --resume`. Later: `derrick run`.
 

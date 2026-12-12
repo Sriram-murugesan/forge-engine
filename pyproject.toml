@@ -50,3 +50,8 @@ files = ["benchmarks", "packages/cli/src", "packages/engine/src", "tests"]
 mypy_path = ["packages/cli/src", "packages/engine/src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+# keyring's backends have untyped constructors; only tests create them.
+module = ["tests.conftest", "tests.fake_keyring", "tests.unit.test_credentials"]
+disallow_untyped_calls = false

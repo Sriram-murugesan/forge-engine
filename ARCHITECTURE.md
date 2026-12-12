@@ -32,7 +32,7 @@ Each is a package in `derrick_engine`.
 | Module | Responsible for | Not responsible for |
 |---|---|---|
 | `contracts` | Types shared by everything | Behavior |
-| `config` | User settings and API keys | Workspace settings |
+| `config` | User settings; API keys from the environment or keychain | Workspace settings |
 | `runtime` | Agent loop, task lifecycle, limits, cancellation | Running tools directly |
 | `providers` | Model router and adapters; normalization, retries | Deciding what to ask |
 | `instructions` | Loading and ranking trusted instructions | Untrusted content |
@@ -298,7 +298,7 @@ their JSON Schema.
 | **Web page reaches the terminal** through the extension | The host limits browser tasks to browser-safe tools, whatever the client asks for |
 | **Escaping the workspace** by `..` or symlinks | Resolve and check the real path, then open it without following links |
 | **Stealing secrets** | See [Secrets](#secrets). The sandbox sees no API keys, and nothing in the home directory but development tools. Keys are only sent over HTTPS or to this machine |
-| **Malicious repository** changes a provider's URL to collect keys | Config and `.env` are never read from the workspace |
+| **Malicious repository** changes a provider's URL to collect keys | Config and keys are never read from the workspace |
 | **Sending data out** | No network in the sandbox by default. Network tools need permission |
 | **Other extensions** contacting the host | The native host manifest allows only Derrick's extension ID |
 | **Runaway tasks** | Iteration limits, timeouts and cancellation. Commands have limited memory, CPU, processes and disk |

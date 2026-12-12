@@ -16,7 +16,7 @@ from derrick_engine.config import (
     ConfigError,
     PermissionRule,
     config_dir,
-    load_api_keys,
+    find_api_keys,
     load_config,
     set_default_model,
 )
@@ -35,6 +35,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from derrick_cli import auth
 from derrick_cli.chat import Chat
 from derrick_cli.doctor import Doctor
 from derrick_cli.logo import logo
@@ -53,9 +54,15 @@ app = typer.Typer(
 models_app = typer.Typer(help="Choose which model to use.", no_args_is_help=True)
 tools_app = typer.Typer(help="See what Derrick can do.", no_args_is_help=True)
 sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
+auth_app = typer.Typer(help="Your API keys.", no_args_is_help=True)
+providers_app = typer.Typer(help="Where models come from.", no_args_is_help=True)
+config_app = typer.Typer(help="Your settings.")
 app.add_typer(models_app, name="models")
 app.add_typer(tools_app, name="tools")
 app.add_typer(sessions_app, name="sessions")
+app.add_typer(auth_app, name="auth")
+app.add_typer(providers_app, name="providers")
+app.add_typer(config_app, name="config")
 
 terminal = Terminal()
 
@@ -102,9 +109,10 @@ def _run(work: Coroutine[Any, Any, None], terminal: Terminal = terminal) -> None
     """Run a command, explaining any problem in one line."""
     try:
         asyncio.run(work)
-    except (
-        ConfigError, ProviderError, SessionError, StorageError, UsageError, WorkspaceError
-    ) as exc:  # fmt: skip
+    except ProviderError as exc:
+        terminal.error(auth.explain(exc))
+        raise typer.Exit(1) from None
+    except (ConfigError, SessionError, StorageError, UsageError, WorkspaceError) as exc:
         terminal.error(str(exc))
         raise typer.Exit(1) from None
     except (KeyboardInterrupt, EOFError):
@@ -119,8 +127,14 @@ def start(
     workspace: WorkspaceOption = None,
     continue_: ContinueOption = False,
     resume: ResumeOption = None,
+    show_version: Annotated[
+        bool, typer.Option("--version", "-V", help="Show Derrick's version.", is_eager=True)
+    ] = False,
 ) -> None:
     """Without a command, starts a chat."""
+    if show_version:
+        sys.stdout.write(f"derrick {version('derrick-cli')}\n")
+        raise typer.Exit
     if context.invoked_subcommand is None:
         _run(_chat(model, workspace, continue_, resume))
 
@@ -171,6 +185,7 @@ async def _run_once(
     if not prompt.strip():
         raise UsageError("say what to do")
     config = load_config()
+    auth.warn_about_old_file(progress, config)
     chosen = parse_model(model, config) if model else default_model(config)
     workspace = _find_workspace(directory)
     async with open_engine(config, TaskOrigin.CLI) as engine:
@@ -220,6 +235,7 @@ async def _chat(
     if resume and directory:
         raise UsageError("a conversation already has its own project, so leave out --workspace")
     config = load_config()
+    auth.warn_about_old_file(terminal, config)
     chosen = parse_model(model, config) if model else default_model(config)
     workspace = _find_workspace(directory)
 
@@ -289,11 +305,22 @@ def _find_workspace(directory: Path | None) -> Path | None:
 
 
 @app.command()
-def init() -> None:
-    """Set Derrick up."""
+def setup() -> None:
+    """Choose a provider and model, and save your API key."""
     if not terminal.interactive:
-        raise typer.Exit(_fail("setting up needs a terminal"))
+        raise typer.Exit(
+            _fail(
+                "setting up needs a terminal. Without one, set your provider's API key in the "
+                "environment, such as GROQ_API_KEY, then: derrick models use PROVIDER/MODEL"
+            )
+        )
     _run(set_up(terminal))
+
+
+@app.command("init", hidden=True)
+def init() -> None:
+    """The old name for setup."""
+    setup()
 
 
 @app.command()
@@ -305,20 +332,98 @@ def doctor() -> None:
         raise typer.Exit(1)
 
 
-@app.command()
-def config() -> None:
-    """Show your settings."""
+@config_app.callback(invoke_without_command=True)
+def config(context: typer.Context) -> None:
+    """Show your settings. API keys are never shown."""
+    if context.invoked_subcommand is None:
+        show_config()
+
+
+@config_app.command("show")
+def show_config() -> None:
+    """Show your settings. API keys are never shown."""
 
     async def show() -> None:
         settings = load_config()
-        keys = load_api_keys(settings)
         path = config_dir() / "config.yaml"
         terminal.say(f"# {path}" + ("" if path.exists() else " (doesn't exist, so defaults)"))
         values = settings.model_dump(mode="json", exclude_none=True)
         terminal.say(yaml.safe_dump(values, sort_keys=False).rstrip())
-        terminal.say(f"# API keys found: {', '.join(sorted(keys)) or 'none'}")
+        terminal.say("# API keys: derrick auth status")
 
     _run(show())
+
+
+@auth_app.command("status")
+def auth_status() -> None:
+    """Show which providers have an API key, and where it is kept."""
+
+    async def show() -> None:
+        auth.show_status(terminal, load_config())
+
+    _run(show())
+
+
+@auth_app.command("login")
+def auth_login(provider: Annotated[str, typer.Argument(help="Such as groq.")]) -> None:
+    """Save a provider's API key in your keychain, once the provider accepts it."""
+    if not terminal.interactive:
+        raise typer.Exit(_fail("this needs a terminal, so the key isn't shown or saved in history"))
+    _run(auth.log_in(terminal, load_config(), provider))
+
+
+@auth_app.command("logout")
+def auth_logout(provider: Annotated[str, typer.Argument(help="Such as groq.")]) -> None:
+    """Forget a provider's API key. Other providers' keys are kept."""
+
+    async def forget() -> None:
+        auth.log_out(terminal, load_config(), provider)
+
+    _run(forget())
+
+
+@auth_app.command("migrate")
+def auth_migrate() -> None:
+    """Move API keys from the plain-text file older versions used into your keychain."""
+
+    async def move() -> None:
+        auth.migrate(terminal, load_config())
+
+    _run(move())
+
+
+@providers_app.command("list")
+def list_providers() -> None:
+    """List your providers, and whether each has an API key."""
+
+    async def show() -> None:
+        settings = load_config()
+        found = find_api_keys(settings)
+        chosen = settings.default_model
+        for name, provider in settings.providers.items():
+            default = " (default)" if chosen and chosen.provider == name else ""
+            terminal.say(f"{name}{default}", "bold")
+            terminal.say(f"{provider.type} at {provider.base_url}", indent=2)
+            terminal.say(auth.describe_key(settings, name, found), "dim", indent=2)
+
+    _run(show())
+
+
+@providers_app.command("test")
+def test_providers(
+    provider: Annotated[str | None, typer.Argument(help="Only this one.")] = None,
+) -> None:
+    """Check that providers can be reached with your API keys."""
+
+    async def test() -> None:
+        settings = load_config()
+        if provider and provider not in settings.providers:
+            raise UsageError(f"there is no provider called {provider!r}")
+        names = [provider] if provider else list(settings.providers)
+        if not await auth.test_providers(terminal, settings, names):
+            raise typer.Exit(1)
+
+    _run(test())
 
 
 @models_app.command("list")

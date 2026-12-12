@@ -22,5 +22,5 @@ def parse_model(text: str, config: Config) -> ModelRef:
 
 def default_model(config: Config) -> ModelRef:
     if config.default_model is None:
-        raise UsageError("no model has been chosen yet. Run: derrick init")
+        raise UsageError("no model has been chosen yet. Run: derrick setup")
     return config.default_model

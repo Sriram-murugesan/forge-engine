@@ -191,10 +191,21 @@ them, because a config setting isn't a decision about a particular file.
 It records what a model asked for, and a model may be tricked into repeating a secret. Arguments are
 cleaned value by value, as some secrets are only recognized at the start of a line.
 
+## 048: API keys are kept in the system's keychain
+A plain-text file readable only by the user still ends up in backups and is easy to copy by mistake.
+The `keyring` library uses the macOS Keychain, Windows Credential Manager or the Secret Service on
+Linux. Backends that keep keys in a file of their own, or nowhere, are refused, so there is never a
+silent fallback; environment variables are the alternative. A key is saved only once its provider
+accepts it. The old `.env` file is still read, so upgrading breaks nothing, with a warning and
+`derrick auth migrate`.
+
+## 049: `derrick setup` replaces `derrick init`
+It matches what the command does. `init` still works, hidden from help.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead
   of being cut. They appear in its source code but not its documentation, so need a live test.
 - **Name availability.** Alibaba has an older container tool called Derrick, which also uses a
-  `derrick` command. Whether the package names are free on PyPI has not been checked. Decide
-  before the first release.
+  `derrick` command. On PyPI, `derrick` is taken by an unrelated project; `derrick-cli` and
+  `derrick-engine` were free on 2026-12-12, and are the names to publish under.
