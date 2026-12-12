@@ -7,7 +7,9 @@ same version.
 
 ## Unreleased
 
-The first public release.
+## 1.0.0rc1 - 2026-12-12
+
+The first public release, as a release candidate.
 
 ### Added
 

@@ -7,9 +7,9 @@ you choose: hosted ones from OpenRouter, Groq or any OpenAI-compatible provider,
 through Ollama. It asks before it changes anything, runs commands in a sandbox, and can undo its
 changes.
 
-> **Status:** the first release is being prepared, and isn't on PyPI yet. Until it is, install
-> [from source](docs/installation.md#from-source). Derrick runs on Linux, and on Windows through
-> WSL2.
+> **Status:** 1.0.0rc1 is a release candidate for the first release. Please
+> [report](https://github.com/Sriram-murugesan/derrick-cli/issues) anything that goes wrong.
+> Derrick runs on Linux, and on Windows through WSL2.
 
 ## Install
 
