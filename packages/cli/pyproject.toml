@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "derrick-cli"
-version = "0.1.0"
+version = "1.0.0rc1"
 description = "Terminal interface for Derrick"
 readme = "README.md"
 license = "Apache-2.0"
@@ -24,16 +24,16 @@ classifiers = [
     "Topic :: Software Development",
 ]
 dependencies = [
-    "derrick-engine==0.1.0",  # released together; see tests/e2e/test_package.py
+    "derrick-engine==1.0.0rc1",  # released together; see tests/e2e/test_package.py
     "prompt-toolkit>=3.0.50,<4",
     "rich>=14,<16",
-    "typer>=0.20,<1",
+    "typer>=0.26,<1",
 ]
 
 [project.urls]
-Homepage = "https://github.com/Sriram-murugesan/forge-engine"
-Documentation = "https://github.com/Sriram-murugesan/forge-engine#readme"
-Issues = "https://github.com/Sriram-murugesan/forge-engine/issues"
+Homepage = "https://github.com/Sriram-murugesan/derrick-cli"
+Documentation = "https://github.com/Sriram-murugesan/derrick-cli#readme"
+Issues = "https://github.com/Sriram-murugesan/derrick-cli/issues"
 
 [project.scripts]
 derrick = "derrick_cli.start:main"

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "derrick-engine"
-version = "0.1.0"
+version = "1.0.0rc1"
 description = "Model-independent AI agent runtime"
 readme = "README.md"
 license = "Apache-2.0"
@@ -36,9 +36,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Sriram-murugesan/forge-engine"
-Documentation = "https://github.com/Sriram-murugesan/forge-engine#readme"
-Issues = "https://github.com/Sriram-murugesan/forge-engine/issues"
+Homepage = "https://github.com/Sriram-murugesan/derrick-cli"
+Documentation = "https://github.com/Sriram-murugesan/derrick-cli#readme"
+Issues = "https://github.com/Sriram-murugesan/derrick-cli/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/derrick_engine"]

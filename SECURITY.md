@@ -6,7 +6,7 @@ helping to keep them strong.
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately, through GitHub:
-[Report a vulnerability](https://github.com/Sriram-murugesan/forge-engine/security/advisories/new).
+[Report a vulnerability](https://github.com/Sriram-murugesan/derrick-cli/security/advisories/new).
 Don't open a public issue, pull request or discussion about it.
 
 Please include:

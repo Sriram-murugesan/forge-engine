@@ -260,6 +260,11 @@ Users who want to check what Derrick did shouldn't need SQLite. The command only
 one-line summary of each action, never file contents, which aren't recorded anyway, and shows what
 a model wrote with control codes made visible, like everything else from a model.
 
+## 060: The repository is called derrick-cli
+It was still called forge-engine. Using the name of the package people install makes the project
+easier to find, and the links in the packages and documentation already point there. The
+repository on GitHub has to be renamed before those links work.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

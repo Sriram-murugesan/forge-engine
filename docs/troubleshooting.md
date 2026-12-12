@@ -114,7 +114,7 @@ checkpoints:
 
 ## Still stuck?
 
-Search the [issues](https://github.com/Sriram-murugesan/forge-engine/issues), or open one with what
+Search the [issues](https://github.com/Sriram-murugesan/derrick-cli/issues), or open one with what
 you ran, what happened, and the output of `derrick doctor` and `derrick --version`. Check that it
 contains no API keys or private code. For a security problem, see [SECURITY.md](../SECURITY.md)
 instead.

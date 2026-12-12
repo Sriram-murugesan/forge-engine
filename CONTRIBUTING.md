@@ -72,7 +72,8 @@ published without the maintainer's approval. Before a release:
 5. In CHANGELOG.md, give the Unreleased section the version and date. For the first release, remove
    the README's note that Derrick isn't on PyPI yet, replace the
    **[contact to be decided before release]** placeholder in CODE_OF_CONDUCT.md with a real private
-   contact, and turn on GitHub's private vulnerability reporting, which SECURITY.md relies on.
+   contact, turn on GitHub's private vulnerability reporting, which SECURITY.md relies on, and
+   rename the GitHub repository to `derrick-cli`, which the links in the packages already use.
 6. Publish the engine first, then the CLI, to TestPyPI and then PyPI.
 
 ## Pull requests

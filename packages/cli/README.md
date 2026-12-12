@@ -23,5 +23,5 @@ derrick setup   # choose a provider and model, and save your API key
 
 Then, in a project's folder, run `derrick`. `derrick doctor` finds out what's wrong.
 
-See the [documentation](https://github.com/Sriram-murugesan/forge-engine#readme) for
+See the [documentation](https://github.com/Sriram-murugesan/derrick-cli#readme) for
 everything else, including what Derrick protects and what it can't.

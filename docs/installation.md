@@ -99,7 +99,7 @@ If `XDG_CONFIG_HOME` or `XDG_DATA_HOME` is set, Derrick uses those directories i
 To work on Derrick itself, see [CONTRIBUTING.md](../CONTRIBUTING.md). To run your own copy:
 
 ```bash
-git clone https://github.com/Sriram-murugesan/forge-engine.git
-cd forge-engine
+git clone https://github.com/Sriram-murugesan/derrick-cli.git
+cd derrick-cli
 uv tool install --editable packages/cli
 ```

@@ -8,4 +8,4 @@ Most people want the `derrick` command instead: `uv tool install derrick-cli`.
 
 This package is released together with `derrick-cli`, and its Python interface isn't stable yet:
 it may change in any release. It needs Linux (or Windows through WSL2) and Python 3.12 or later.
-See the [documentation](https://github.com/Sriram-murugesan/forge-engine#readme).
+See the [documentation](https://github.com/Sriram-murugesan/derrick-cli#readme).
