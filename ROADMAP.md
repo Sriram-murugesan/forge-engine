@@ -119,8 +119,9 @@ setup`, security fixes, reliability, packaging and documentation. Not: routing b
 or browser integration, MCP or subagents.
 
 **Done:** keys in the keychain and `derrick setup`; security fixes; reliability; packages that build,
-install with `uv tool install derrick-cli` and are checked in CI. **Left:** user documentation, the
-test matrix, and publishing.
+install with `uv tool install derrick-cli` and are checked in CI; user documentation in `docs/`, a
+security policy, changelog and code of conduct. **Left:** the test matrix, including a real WSL2
+system, and publishing.
 
 **Tests:** fake providers for every failure a provider can cause; damaged, busy, full and older
 databases; install tests of the built packages in a clean environment.
@@ -155,6 +156,13 @@ tests in a real browser.
 - MCP tools go through the same permissions as built-in ones.
 - Derrick installs with one command on a clean Linux machine.
 - The security review has no unresolved serious findings.
+
+## After 1.0: native Windows
+
+Version 1.0 runs on Windows only inside WSL2. Running natively needs its own sandbox for commands, such
+as an AppContainer or Windows Sandbox, and its own way of keeping file tools and undo inside the
+project. Until both exist and are tested to protect as much as on Linux, `derrick` stops on Windows
+and says to use WSL2. macOS isn't scheduled yet, and stops in the same way.
 
 ## After 1.0: isolated commands, with copy-on-write overlays
 

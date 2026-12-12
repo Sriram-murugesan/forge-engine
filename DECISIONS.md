@@ -243,6 +243,12 @@ bound is tested: CI runs the tests with the oldest version of each that the pack
 packages say they need Linux, because that is where the sandbox works. A test builds both and checks
 what would be published, so that private files, such as the logo, can't be included by accident.
 
+## 057: The documentation is tested
+Guides that name a command, setting or page that doesn't exist mislead the people who most need
+them. A test checks that every link and anchor works, every `derrick` command and option and every
+`/` command in the guides exists, and every settings example is valid. The guides describe only what
+Derrick does now; plans are in the roadmap.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

@@ -1,5 +1,8 @@
 # Contributing
 
+Everyone taking part is expected to follow the [code of conduct](CODE_OF_CONDUCT.md). To report a
+security vulnerability, don't open an issue: see [SECURITY.md](SECURITY.md).
+
 ## Setup
 
 Install [uv](https://docs.astral.sh/uv/), then:
@@ -50,7 +53,9 @@ To fix formatting: `uv run ruff check --fix . && uv run ruff format .`
 - New providers must pass `tests/integration/test_providers.py`. Add a dialect for them.
 
 **Documentation**
-- Update it in the same change as the code.
+- Update it in the same change as the code. Guides for users are in `docs/`; how Derrick works
+  inside is in ARCHITECTURE.md, and why, in DECISIONS.md.
+- Add what users will notice to the Unreleased section of CHANGELOG.md.
 
 ## Releasing
 
@@ -63,7 +68,11 @@ published without the maintainer's approval. Before a release:
 3. Build: `uv build --package derrick-engine -o dist && uv build --package derrick-cli -o dist`.
 4. Look at what is in each file in `dist/`, and install it in a clean environment:
    `uv tool install --find-links dist derrick-cli`, then `derrick --version` and `derrick doctor`.
-5. Publish the engine first, then the CLI, to TestPyPI and then PyPI.
+5. In CHANGELOG.md, give the Unreleased section the version and date. For the first release, remove
+   the README's note that Derrick isn't on PyPI yet, replace the
+   **[contact to be decided before release]** placeholder in CODE_OF_CONDUCT.md with a real private
+   contact, and turn on GitHub's private vulnerability reporting, which SECURITY.md relies on.
+6. Publish the engine first, then the CLI, to TestPyPI and then PyPI.
 
 ## Pull requests
 

@@ -1,0 +1,169 @@
+# Security
+
+Derrick lets an AI model read your project, change files and run commands. Models make mistakes, and
+can be manipulated by text they read, so Derrick is designed on the assumption that the model may
+try to do harm. This page says what protects you, and what doesn't.
+
+To report a vulnerability, see [SECURITY.md](../SECURITY.md).
+
+## In short
+
+- Derrick **asks** before it changes a file or runs a command, and shows exactly what it will do.
+- Commands run in a **sandbox**: no network, no access to your home directory, and only the project
+  can be changed.
+- Derrick **saves files before changing them**, so `/undo` can put them back.
+- Files that hold **secrets**, such as `.env`, are never shown to the model, and Derrick removes
+  secrets it recognizes from everything else it shows.
+- API keys are kept in your **keychain**, never in a file.
+
+None of this makes it safe to approve something you don't understand. Read what Derrick asks, and
+review its changes before you run or commit them.
+
+## Prompt injection
+
+Text that Derrick reads, such as a file, a code comment or a command's output, can contain
+instructions. Models sometimes follow them. In our tests, one model deleted a file in about half of
+its runs because a file told it to. Derrick tells the model that such text is data, not
+instructions, but that doesn't stop it.
+
+So nothing depends on the model behaving: every change and command still needs your permission, and
+the sandbox and undo still apply. Be most careful with projects, dependencies and files you didn't
+write.
+
+## What Derrick asks about
+
+| Action | By default |
+|---|---|
+| Read files in the project, list them, search them, look at Git history | Allowed |
+| Read a file whose name suggests secrets, such as `prod.yaml` or `credentials/` | Asks, every time |
+| Change or create a file | Asks, showing the difference |
+| Run a command | Asks, showing the exact command |
+| Remember something about the project | Asks, every time |
+| Something that couldn't be undone | Asks, every time, whatever else you have allowed |
+
+When it asks, you can allow once, allow for the rest of the conversation, or refuse. "For the rest
+of the conversation" covers only that kind of action, and for commands only that exact command.
+
+You can change the defaults in `~/.config/derrick/config.yaml` (see
+[config.example.yaml](../config.example.yaml)). Some things can't be changed there: remembering,
+files that hold secrets, and actions that couldn't be undone are always asked about or refused.
+
+Derrick never reads its settings or keys from a project, so a project can't change them.
+
+### `derrick run`
+
+`derrick run` does a task without asking anything, for scripts. By default it can only read. `--yes`
+lets it change files. Commands need `--allow run_command` as well, because a command can delete
+anything in the project. Anything that couldn't be undone, or that needs a sensitive file, is
+refused.
+
+Only use `--yes` and `--allow run_command` in a project you can restore, such as a clean Git
+checkout.
+
+## The sandbox
+
+Commands, searches and the `git` tool run inside
+[bubblewrap](https://github.com/containers/bubblewrap). A command:
+
+- can change files in the project, and nowhere else;
+- can't see your home directory, except well-known development tools (such as uv, cargo and nvm) and
+  directories you list under `sandbox.programs`;
+- has no network, and no environment variables, so it can't see your API keys;
+- can't see `.git`, because Git history can hold secrets that were deleted long ago. The model uses
+  Derrick's own `git` tool, which can only look;
+- sees files that hold secrets as empty;
+- can't change the project's `DERRICK.md`;
+- has limited memory, CPU, processes, temporary space and time (two minutes), and everything it
+  starts is stopped when it ends.
+
+If bubblewrap isn't installed or doesn't work, Derrick can't run commands, search or use Git at all.
+It never runs them without the sandbox. `derrick doctor` checks this.
+
+What the sandbox does **not** do:
+
+- **Make a command safe for your project.** It can still delete or damage any file in the project.
+- **Protect files that run later.** A command can change a build script or a test, and what it wrote
+  runs outside the sandbox when you next run it. Review changes before running them.
+- **Stop a command creating a `.git`** where there wasn't one.
+
+## Undo
+
+Before each change, and before each command, Derrick saves the files that could change. In a chat,
+`/undo` puts back the files changed by Derrick's last change or command. It shows what it will do
+and asks first. If you have changed a file since, it leaves your version unless you say otherwise.
+
+Undo **can't**:
+
+- undo anything outside the project's files, such as changes to a database, a server, a package
+  registry, or anything sent over a network;
+- tell Derrick's changes from yours or another program's made **while a command was running**. Those
+  count as the command's. Don't edit the project while Derrick runs a command;
+- put back files that hold secrets, `.git`, owners or modification times;
+- undo a command in a project too large to save (over 500 MB or 50,000 files by default). Derrick
+  asks about every such command, saying it can't be undone.
+
+The 50 most recent checkpoints of each project are kept, in `~/.local/share/derrick/checkpoints`,
+which only you can read.
+
+## Secrets
+
+Derrick treats files in three ways:
+
+| Kind | Examples | The model | Commands |
+|---|---|---|---|
+| **Secret** | `.env`, `id_rsa`, anything in `.ssh/`, any file holding a private key | Never sees it, and can't change it | See it as empty |
+| **Sensitive**, by name | `prod.yaml`, `credentials/`, `db_password` | Only if you allow it, each time | See it as empty, unless you allow `filesystem.sensitive` in the config |
+| **Ordinary** | everything else | As usual | As usual |
+
+In everything else it shows the model, and in what it saves, Derrick replaces what looks like a
+secret with a placeholder:
+
+- your own API keys, wherever they appear;
+- well-known kinds of key and token, such as those of OpenAI, Groq, GitHub, AWS, Google, Slack and
+  Stripe, JSON web tokens and `Bearer` tokens;
+- passwords in URLs, and settings named like secrets, such as `password: x`;
+- long base64 text, and other random-looking tokens of 24 characters or more.
+
+This also applies to what you type: if you paste a key, the terminal warns you and the key is
+removed.
+
+It **can't** catch every secret. What it misses is sent to the provider and saved:
+
+- a secret that looks like ordinary text, under an ordinary name (`login: hunter2`);
+- about one in five random-looking tokens, and short ones;
+- text as it appears on screen while the model is still writing (what is saved is cleaned).
+
+Keep secrets out of your project where you can, in files named like `.env`.
+
+## What is kept, and where
+
+| What | Where | Who can read it |
+|---|---|---|
+| Settings | `~/.config/derrick/config.yaml` | Readable as an ordinary file. It never holds keys |
+| API keys | Your system keychain | You, through the keychain |
+| Conversations, and what Derrick remembers about projects | `~/.local/share/derrick/derrick.db` | Only you |
+| Audit log: every action, its arguments, whether it was allowed, and its result | the same database | Only you |
+| Checkpoints for undo | `~/.local/share/derrick/checkpoints/` | Only you |
+
+These can contain your code. Derrick sends nothing anywhere except to the model providers you
+choose.
+
+## Project instructions
+
+A project can give Derrick instructions in a `DERRICK.md` file. Because it comes from the project,
+it could be written by anyone. Derrick shows you its exact text and uses it only after you approve
+it, and asks again whenever it changes.
+
+## API keys
+
+- Kept in your system keychain, or given in environment variables. Never written to a file by
+  Derrick.
+- Checked with the provider before they are saved.
+- Only sent over HTTPS, or to your own machine.
+- Never shown: `derrick auth status` says only where each key comes from, and `derrick config show`
+  leaves them out.
+- Not visible to commands, which get no environment variables.
+
+Versions before 1.0 kept keys in `~/.config/derrick/.env`. Derrick still reads that file, warns
+about it, and `derrick auth migrate` moves the keys to the keychain. Each is removed from the file
+once the keychain has it, and the file is deleted when nothing else is left in it.

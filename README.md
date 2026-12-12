@@ -1,29 +1,34 @@
 # Derrick
 
-An open-source, local-first AI agent runtime that isn't tied to any one model.
+An open-source AI coding agent for your terminal that isn't tied to any one model.
 
-Derrick will let open-weight models carry out complex tasks using tools, from a terminal or
-a browser extension. You'll be able to switch between local models (Ollama) and hosted ones
-(OpenRouter, Groq) without changing the agent.
+Derrick reads your project, changes files and runs commands to do what you ask, with whichever model
+you choose: hosted ones from OpenRouter, Groq or any OpenAI-compatible provider, or local ones
+through Ollama. It asks before it changes anything, runs commands in a sandbox, and can undo its
+changes.
 
-> **Status: early development.** Derrick can work on code in a terminal (Milestone 6).
-> The browser extension doesn't exist yet. See the [roadmap](ROADMAP.md).
+> **Status:** the first release is being prepared, and isn't on PyPI yet. Until it is, install
+> [from source](docs/installation.md#from-source). Derrick runs on Linux, and on Windows through
+> WSL2.
 
-## Getting started
+## Install
 
-You need [uv](https://docs.astral.sh/uv/) and, to let Derrick run commands on Linux,
-[bubblewrap](https://github.com/containers/bubblewrap). From a copy of this repository:
+You need Linux or WSL2, [uv](https://docs.astral.sh/uv/), and
+[bubblewrap](https://github.com/containers/bubblewrap) (`sudo apt install bubblewrap`).
 
 ```bash
-uv tool install --editable packages/cli
-derrick setup   # choose a provider and model, and save your API key
+uv tool install derrick-cli
+derrick setup    # choose a provider and model, and save your API key
+derrick doctor   # check that everything works
 ```
 
-Then, in a project's folder, run `derrick`.
+Then, in a project's folder, run `derrick`. See [installation](docs/installation.md) for details.
+
+## Use
 
 | Command | |
 |---|---|
-| `derrick` or `derrick chat` | Start a conversation |
+| `derrick` | Start a conversation about the project in this folder |
 | `derrick --continue` | Continue this project's latest conversation |
 | `derrick --resume ID` | Continue any conversation |
 | `derrick run "fix the typo" --yes` | Do one task without asking, for scripts |
@@ -31,60 +36,63 @@ Then, in a project's folder, run `derrick`.
 | `derrick models list` | See the models you can use |
 | `derrick models use PROVIDER/MODEL` | Choose a model |
 | `derrick tools list` | See what Derrick can do, and what it asks about first |
-| `derrick config` | See your settings |
+| `derrick auth status` | See where each API key is kept |
+| `derrick config show` | See your settings |
 | `derrick doctor` | Find out what's wrong |
 
-Derrick asks before it changes files or runs commands. Press Ctrl+C to stop it,
-or type `/` to see what else you can do, such as changing the model.
+In a conversation, type `/` to see what else you can do:
 
-Changed your mind? In a chat, `/undo` puts files back as they were before Derrick's last change or
-command. It asks first, and won't replace work you've done since unless you say so. It only undoes
-changes to files in the project: not, for example, what a command did to a database elsewhere.
+| | |
+|---|---|
+| `/undo` | Undo Derrick's last change to your files |
+| `/model` | Change the model |
+| `/new` | Start a new conversation |
+| `/resume` | Go back to an earlier conversation |
+| `/remember` | Remember something about this project, such as `/remember we use tabs` |
+| `/memory` | See what Derrick remembers, and remove things |
+| `/help` | Show what you can do |
+| `/exit` | Leave |
 
-Derrick never shows a model files like `.env` or private keys, and asks each time before reading one
-whose name suggests secrets, such as `prod.yaml`. Commands can't see `.git`, because secrets removed from
-a project can still be in its history; the model uses Derrick's own `git` tool instead.
+Press Ctrl+C to stop Derrick in the middle of something.
 
-Without options, `derrick run` can only read. `--yes` lets it change files. Commands can delete anything
-in the project, so they need `--allow run_command` as well. If it changed files, it says so, and `/undo`
-in a chat can put them back. In a chat, `/remember we use tabs` makes Derrick remember
-something about a project, and `/memory` shows what it remembers. For how well different models do, see
-[benchmarks](benchmarks/README.md).
+## Safety
 
-## Development
+Derrick assumes the model can make mistakes, or be manipulated by text it reads.
 
-```bash
-uv sync
-uv run pytest
-```
+- It **asks** before changing a file or running a command, and shows exactly what will happen.
+- Commands run in a **sandbox**, with no network and no access to your home directory or `.git`.
+- **`/undo`** puts back files that Derrick changed. It can't undo anything outside the project's
+  files, such as changes to a database or a server.
+- Files like `.env` are **never shown** to the model, and secrets it recognizes are removed from
+  everything else. It doesn't recognize every secret.
+- API keys are kept in your **system keychain**, never in a file.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for all the checks.
-
-## Configuration
-
-`derrick setup` covers the basics. Settings live in `~/.config/derrick/config.yaml`; start from
-[config.example.yaml](config.example.yaml). `derrick config` shows them.
-
-API keys are never kept in a file. Derrick looks for each one in this order:
-
-1. An environment variable, such as `GROQ_API_KEY` or `OPENROUTER_API_KEY`. Use this for scripts
-   and CI.
-2. Your system's keychain, where `derrick setup` and `derrick auth login PROVIDER` save it, once
-   the provider has accepted it.
-3. `~/.config/derrick/.env`, where versions before 1.0 kept keys as plain text. Derrick warns about
-   it, and `derrick auth migrate` moves the keys to the keychain.
-
-If there is no keychain, as on many servers, Derrick says so and you use environment variables; it
-never falls back to a file. `derrick auth status` shows where each key is, never the key itself, and
-`derrick auth logout PROVIDER` forgets one. `derrick providers test` checks that they work.
+Read what Derrick asks before you approve it. See [security](docs/security.md) for what Derrick
+protects and what it can't, and [limitations](docs/limitations.md).
 
 ## Documentation
 
-- [PRD.md](PRD.md): what Derrick is for, and what it isn't
-- [ARCHITECTURE.md](ARCHITECTURE.md): modules, dependency rules, security model and risks
-- [TECH_STACK.md](TECH_STACK.md): technology choices
-- [ROADMAP.md](ROADMAP.md): milestones and acceptance criteria
-- [DECISIONS.md](DECISIONS.md): why things are the way they are
+| | |
+|---|---|
+| [Installation](docs/installation.md) | Requirements, installing, upgrading and uninstalling |
+| [Providers and models](docs/providers.md) | Setting up providers and choosing models |
+| [Security](docs/security.md) | What Derrick protects, and what it doesn't |
+| [Platforms](docs/platforms.md) | Linux, WSL2, and why not macOS or Windows yet |
+| [Troubleshooting](docs/troubleshooting.md) | What error messages mean, and what to do |
+| [Limitations](docs/limitations.md) | What Derrick can't do yet |
+| [Configuration](config.example.yaml) | Every setting, with an explanation |
+| [Benchmarks](benchmarks/README.md) | How well some models do |
+| [Changelog](CHANGELOG.md) | What changed in each version |
+
+For contributors: [CONTRIBUTING.md](CONTRIBUTING.md), [ARCHITECTURE.md](ARCHITECTURE.md),
+[DECISIONS.md](DECISIONS.md), [ROADMAP.md](ROADMAP.md), [PRD.md](PRD.md) and
+[TECH_STACK.md](TECH_STACK.md).
+
+## Contributing and security
+
+Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of
+conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately, as [SECURITY.md](SECURITY.md)
+describes.
 
 ## License
 

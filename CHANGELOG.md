@@ -1,0 +1,49 @@
+# Changelog
+
+All notable changes to Derrick are listed here. The format follows [Keep a
+Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic
+Versioning](https://semver.org/). `derrick-cli` and `derrick-engine` are released together, with the
+same version.
+
+## Unreleased
+
+The first public release.
+
+### Added
+
+- **The `derrick` command**: chat about a project in the terminal (`derrick`), or do one task from a
+  script (`derrick run`). Conversations are saved, and can be continued with `--continue` or
+  `--resume`.
+- **Any model that can call tools**, from OpenRouter, Groq, Ollama or any OpenAI-compatible
+  provider. Change the model without changing anything else.
+- **Tools** to list, find, read, search, edit and write files, look at Git history, and run
+  commands.
+- **Permissions**: Derrick asks before it changes a file or runs a command, showing exactly what it
+  will do. Defaults can be changed in the config. Some things are always asked about.
+- **A sandbox for commands**, using bubblewrap: no network, no home directory, no `.git`, and only
+  the project can be changed, with limits on memory, CPU, processes and time.
+- **Undo**: files are saved before each change or command, and `/undo` puts them back. It asks
+  first, and doesn't overwrite your own later changes unless you say so.
+- **Secret protection**: files such as `.env` and private keys are never shown to the model, and
+  secrets Derrick recognizes are removed from everything it shows or saves.
+- **API keys in the system keychain**, checked with the provider first and never written to a file.
+  `derrick setup`, `derrick auth` and `derrick providers` manage them.
+- **Project memory and instructions**: `/remember` keeps facts about a project, and a `DERRICK.md`
+  is used once you have approved its text.
+- **Reliability**: clear advice for each kind of provider failure, no retrying of failures that
+  can't pass, conversations kept when a provider or the disk fails, and safe upgrades of the
+  database, which is copied first and never deleted.
+- **`derrick doctor`**, which checks the setup and says how to fix what's wrong.
+- An audit log of every action, and whether it was allowed.
+
+### Platforms
+
+Linux, and Windows through WSL2. Python 3.12 to 3.14. Derrick stops with an explanation on macOS and
+native Windows.
+
+### Changed since the development versions
+
+- API keys that development versions kept in `~/.config/derrick/.env` are still read, with a
+  warning. `derrick auth migrate` moves them to the keychain.
+- `derrick init` is now `derrick setup`. The old name still works.
+- The database is upgraded on first use, after a copy is saved next to it.
