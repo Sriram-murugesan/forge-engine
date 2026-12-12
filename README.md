@@ -41,6 +41,10 @@ Changed your mind? In a chat, `/undo` puts files back as they were before Derric
 command. It asks first, and won't replace work you've done since unless you say so. It only undoes
 changes to files in the project: not, for example, what a command did to a database elsewhere.
 
+Derrick never shows a model files like `.env` or private keys, and asks each time before reading one
+whose name suggests secrets, such as `prod.yaml`. Commands can't see `.git`, because secrets removed from
+a project can still be in its history; the model uses Derrick's own `git` tool instead.
+
 Without options, `derrick run` can only read. `--yes` lets it change files. Commands can delete anything
 in the project, so they need `--allow run_command` as well. In a chat, `/remember we use tabs` makes Derrick remember
 something about a project, and `/memory` shows what it remembers. For how well different models do, see

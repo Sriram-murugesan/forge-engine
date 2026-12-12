@@ -98,6 +98,19 @@ the workspace. End-to-end tests drive `/undo`.
 - Undoing never silently replaces work done since, and never leaves the workspace.
 - `--yes` doesn't cover commands.
 
+## 6.2. Security hardening (in progress)
+
+**Scope:** 6.2.1 secret protection (built); 6.2.2 explain the benchmark run in which a file disappeared;
+6.2.3 check coding, editing and `/undo` with real models.
+
+**Tests:** integration tests try every route a model has to a secret: file tools, search, `git`,
+commands, Git history, hard links and the audit log.
+
+**Accepted when:**
+- No tool shows a recognized secret, or a secret committed to Git, without the user's say-so.
+- Reading a file whose name suggests secrets asks every time.
+- The benchmark incident is explained, and real models can edit and undo.
+
 ## 7. Browser extension
 
 **Scope:** native host, WXT extension, side panel, page tools, TypeScript types generated from

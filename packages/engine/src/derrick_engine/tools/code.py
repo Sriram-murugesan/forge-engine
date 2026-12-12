@@ -14,7 +14,13 @@ from typing import Literal
 from pydantic import Field
 
 from derrick_engine.contracts import Permission
-from derrick_engine.sandbox import SECRET_PATTERNS, CommandResult, Sandbox, WorkspaceError
+from derrick_engine.sandbox import (
+    SECRET_PATTERNS,
+    CommandResult,
+    Sandbox,
+    WorkspaceError,
+    is_sensitive_path,
+)
 from derrick_engine.tools.base import Arguments, Tool, ToolContext, ToolError, ToolOutput
 
 MAX_MATCHES = 100
@@ -28,12 +34,15 @@ _GIT = (
 )
 
 
-async def _run(sandbox: Sandbox, arguments: Sequence[str], context: ToolContext) -> CommandResult:
+async def _run(
+    sandbox: Sandbox, arguments: Sequence[str], context: ToolContext, *, git: bool = False
+) -> CommandResult:
     try:
         return await sandbox.run(
             shlex.join(arguments),
             context.require_workspace(),
             writable=False,
+            git=git,
             max_output=_MAX_SEARCH_OUTPUT,
         )
     except WorkspaceError as exc:
@@ -111,6 +120,22 @@ def _pathspecs(path: str, files: str) -> list[str]:
     return [*specs, *(f":(exclude,glob)**/{name}/**" for name in skipped)]
 
 
+def _without_sensitive_files(output: str) -> str:
+    """Leave out the changes to files that may hold secrets, which only the user may see."""
+    sections = re.split(r"(?m)^(?=diff --git )", output)
+    kept = [
+        section
+        for section in sections
+        if not (
+            (match := re.match(r'diff --git "?a/(.*?)"? "?b/', section))
+            and is_sensitive_path(PurePosixPath(match[1]))
+        )
+    ]
+    removed = len(sections) - len(kept)
+    note = f"\n({removed} file{'s' if removed > 1 else ''} left out: may hold secrets)\n"
+    return "".join(kept) + (note if removed else "")
+
+
 class GitArguments(Arguments):
     action: Literal["status", "diff", "log", "show"] = Field(
         description="status: which files changed. diff: what changed since the last commit, or "
@@ -135,7 +160,8 @@ class Git(Tool[GitArguments]):
 
     async def run(self, arguments: GitArguments, context: ToolContext) -> ToolOutput:
         path = _relative(arguments.path, context)
-        revision = [arguments.revision] if arguments.revision else []
+        # Only commits, so that a file's contents can't be asked for by its hash.
+        revision = [f"{arguments.revision}^{{commit}}"] if arguments.revision else []
         safely = ["--no-ext-diff", "--no-textconv"]
         match arguments.action:
             case "status":
@@ -150,8 +176,9 @@ class Git(Tool[GitArguments]):
         # Files are hidden in the sandbox, but not what was once committed.
         hidden = [f":(exclude,icase,glob)**/{pattern}" for pattern in SECRET_PATTERNS]
         only = "." if path == "." else f":(literal){path}"
-        result = await _run(self._sandbox, [*_GIT, *command, "--", only, *hidden], context)
-        output = result.output.rstrip()
+        command = [*_GIT, *command, "--", only, *hidden]
+        result = await _run(self._sandbox, command, context, git=True)
+        output = _without_sensitive_files(result.output).rstrip()
         if result.exit_code:
             raise ToolError(result.problem or output[:500] or "Git failed")
         if not output:

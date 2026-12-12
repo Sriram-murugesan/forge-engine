@@ -22,12 +22,19 @@ _FILES = frozenset(
         Permission.FILESYSTEM_WRITE,
         Permission.FILESYSTEM_DESTROY,
         Permission.FILESYSTEM_IRREVERSIBLE,
+        Permission.FILESYSTEM_SENSITIVE,
     }
 )
 _NEEDS_WORKSPACE = _FILES | {Permission.PROCESS_EXECUTE, Permission.MEMORY_WRITE}
-# Memories are obeyed, so the user must approve the text of each one. What can't be undone
-# must be approved each time too.
-_ALWAYS_ASK = frozenset({Permission.MEMORY_WRITE, Permission.FILESYSTEM_IRREVERSIBLE})
+# Memories are obeyed, so the user must approve the text of each one. What can't be undone,
+# and reading what may be secret, must be approved each time too.
+_ALWAYS_ASK = frozenset(
+    {
+        Permission.MEMORY_WRITE,
+        Permission.FILESYSTEM_IRREVERSIBLE,
+        Permission.FILESYSTEM_SENSITIVE,
+    }
+)
 # A web page can influence a browser task, so it must never reach the user's machine.
 _NEVER_FOR_BROWSER = _NEEDS_WORKSPACE
 

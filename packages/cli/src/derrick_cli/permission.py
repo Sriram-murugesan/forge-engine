@@ -54,10 +54,17 @@ async def ask_permission(
     title, lines = _describe(call, workspace)
     destructive = Permission.FILESYSTEM_DESTROY in permissions
     irreversible = Permission.FILESYSTEM_IRREVERSIBLE in permissions
+    sensitive = Permission.FILESYSTEM_SENSITIVE in permissions
     again = "this exact command" if destructive else name_of(call.name)
     limit = MAX_LINES
     while True:
         show_lines(terminal, title, lines, limit)
+        if sensitive:
+            terminal.say(
+                "This file may hold passwords or keys, which the model would see. Derrick asks "
+                "every time.",
+                "bold yellow",
+            )
         if irreversible:
             terminal.say(
                 "Derrick can't undo this. The project is too big to save a copy of first, or has "
@@ -75,7 +82,7 @@ async def ask_permission(
             ("a", f"Yes, and don't ask about {again} again in this chat"),
             ("n", "No"),
         ]
-        if call.name == "remember" or irreversible:
+        if call.name == "remember" or irreversible or sensitive:
             del options[1]  # Derrick always asks
         if len(lines) > limit:
             options.append(("v", f"View all {len(lines)} lines first"))

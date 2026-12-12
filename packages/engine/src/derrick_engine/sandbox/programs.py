@@ -6,7 +6,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from derrick_engine.sandbox.workspace import Workspace, WorkspaceError
+from derrick_engine.sandbox.errors import WorkspaceError
+from derrick_engine.sandbox.workspace import Workspace
 
 logger = logging.getLogger(__name__)
 

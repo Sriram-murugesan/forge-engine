@@ -77,6 +77,10 @@ class Tool[A: Arguments](ABC):
         """
         return None if self.permissions & _CHANGES_FILES else ()
 
+    def paths_read(self, arguments: A) -> Sequence[str]:
+        """The files whose contents a call would show the model, if it says which."""
+        return ()
+
     def subject(self, arguments: A) -> str:
         """What a call is about, to remind the user what they are undoing."""
         return ", ".join(self.paths_changed(arguments) or ())

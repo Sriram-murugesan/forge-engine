@@ -17,8 +17,9 @@ class RunCommand(Tool[RunCommandArguments]):
     name = "run_command"
     description = (
         "Run a shell command in the workspace. It is isolated: there is no network, only the "
-        "workspace can be changed, and .git is read-only. Files that hold secrets, such as .env, "
-        "look empty. Memory is limited, and it has two minutes to finish."
+        "workspace can be changed, and there is no .git: use the git tool instead. Files that hold "
+        "secrets, such as .env, look empty, and so may files whose names suggest secrets. "
+        "Memory is limited, and it has two minutes to finish."
     )
     permissions = frozenset({Permission.PROCESS_EXECUTE, Permission.FILESYSTEM_DESTROY})
     timeout_seconds = 120

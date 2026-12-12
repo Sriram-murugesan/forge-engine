@@ -376,6 +376,14 @@ class TestCommands:
         for path in (private_home / ".local/share/derrick/checkpoints").rglob("*"):
             assert stat.S_IMODE(path.stat().st_mode) & 0o077 == 0
 
+    async def test_hidden_files_are_not_changed_by_undoing(self, terminal: Derrick) -> None:
+        (terminal.workspace / "prod.yaml").write_text("x")
+        (terminal.workspace / ".git").mkdir()
+        await terminal.command("rm -f prod.yaml; echo y > new")
+        await terminal.undo_latest()
+        assert (terminal.workspace / "prod.yaml").read_text() == "x"
+        assert not (terminal.workspace / "new").exists()
+
     async def test_git_is_left_alone(self, terminal: Derrick) -> None:
         (terminal.workspace / "p/.git").mkdir(parents=True)
         (terminal.workspace / "p/.git/config").write_text("x")

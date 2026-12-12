@@ -554,3 +554,24 @@ class TestCommands:
         program.enter("n")
         program.expect("The end")
         leave(program)
+
+
+class TestSensitiveFiles:
+    def test_asks_every_time(self, derrick: Start, server: FakeServer, project: Path) -> None:
+        (project / "prod.yaml").write_text("password: hunter2-horse\n")
+        read = calls("read_file", path="prod.yaml")
+        server.reply(CHAT, read, read, says("The end"))
+        program = derrick()
+        program.prompt("look")
+        program.expect("may hold passwords or keys")
+        program.expect("Esc to stop")
+        assert "don't ask" not in program.output
+        program.enter("y")
+        program.expect("may hold passwords or keys")
+        program.expect("Esc to stop")
+        program.enter("n")
+        program.expect("The end")
+        sent_to_model = str(server.requests(CHAT)[-1].body)
+        assert "hunter2-horse" not in sent_to_model  # the value is removed even when allowed
+        assert "refused" in sent_to_model
+        leave(program)

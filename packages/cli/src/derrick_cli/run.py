@@ -58,6 +58,8 @@ async def run_task(
                         terminal.say(f"To let it do this: --allow {event.call.name}", "yellow")
                     elif Permission.FILESYSTEM_IRREVERSIBLE in event.permissions:
                         terminal.say("Derrick couldn't undo this, so won't do it.", "yellow")
+                    elif Permission.FILESYSTEM_SENSITIVE in event.permissions:
+                        terminal.say("That file may hold secrets, so needs a chat.", "yellow")
                     else:
                         decision = PermissionDecision.ALLOW_ONCE
                     engine.runtime.send(

@@ -121,6 +121,8 @@ def _default_permissions() -> dict[Permission, PermissionRule]:
 class SandboxSettings(Contract):
     programs: tuple[Path, ...] = ()
     """Directories of programs that commands may use, besides the system's and well-known tools."""
+    share_git: bool = False
+    """Let commands read `.git`. Its history can hold secrets, even ones that were removed."""
 
 
 class CheckpointSettings(Contract):

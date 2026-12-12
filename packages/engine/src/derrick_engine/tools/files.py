@@ -55,6 +55,9 @@ class ReadFile(Tool[ReadFileArguments]):
     permissions = frozenset({Permission.FILESYSTEM_READ})
     arguments_type = ReadFileArguments
 
+    def paths_read(self, arguments: ReadFileArguments) -> Sequence[str]:
+        return (arguments.path,)
+
     async def run(self, arguments: ReadFileArguments, context: ToolContext) -> ToolOutput:
         workspace = context.require_workspace()
         try:
@@ -129,6 +132,10 @@ class EditFile(Tool[EditFileArguments]):
     arguments_type = EditFileArguments
 
     def paths_changed(self, arguments: EditFileArguments) -> Sequence[str]:
+        return (arguments.path,)
+
+    def paths_read(self, arguments: EditFileArguments) -> Sequence[str]:
+        # Whether an edit works says whether the old text is there.
         return (arguments.path,)
 
     async def run(self, arguments: EditFileArguments, context: ToolContext) -> ToolOutput:

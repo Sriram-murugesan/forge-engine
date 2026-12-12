@@ -33,6 +33,17 @@ SECRET_PATTERNS = (
 _TEMPLATE = re.compile(r".+\.(example|sample|template|dist)", re.IGNORECASE)
 _DIRECTORIES = frozenset({".aws", ".azure", ".gnupg", ".kube", ".ssh"})
 
+# Names that suggest secrets, in files that hold settings rather than code. Reading them needs
+# the user's permission each time.
+_SENSITIVE_WORD = r"secrets?|credentials?|passwords?|passwd|tokens?|private|prod|production"
+_SENSITIVE_FILE = re.compile(
+    rf"(?:.*[._-])?(?:{_SENSITIVE_WORD})(?:[._-].*)?\.(?:ya?ml|json|toml|ini|cfg|conf|properties"
+    rf"|txt|xml|plist)|(?:[^.]*[_-])?(?:{_SENSITIVE_WORD})(?:[_-][^.]*)?",
+    re.IGNORECASE,
+)
+# Only these, as code often has directories called private or prod.
+_SENSITIVE_DIRECTORY = re.compile(r"secrets?|credentials?", re.IGNORECASE)
+
 _VALUES = re.compile(
     r"""
     -----BEGIN\ [A-Z ]*PRIVATE\ KEY-----.*?(?:-----END\ [A-Z ]*PRIVATE\ KEY-----|\Z)
@@ -64,6 +75,56 @@ def is_secret_path(path: PurePath) -> bool:
     return is_secret_file(path.name) or any(map(is_secret_directory, path.parts))
 
 
+# A password in a URL, such as a Git remote's.
+_URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+(?=@)", re.IGNORECASE)
+# A setting whose name suggests a secret, on a line of its own, such as `password: hunter2`
+# or `"api_key": "x"`. Code that only refers to a secret, such as `token = get_token()`, is left.
+_SETTING = re.compile(
+    r"""
+    ^(?P<name>[ \t]*(?:export[ \t]+)?["']?[\w.-]*
+        (?:passw(?:or)?d|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth)
+        [\w.-]*["']?[ \t]*[:=][ \t]*)
+    (?P<value>"[^"\n]{4,}"|'[^'\n]{4,}'|(?![\w]+(?:\.[\w]+)+[ \t]*,?$)[^\s"'#;,()\[\]{}]{6,})
+    (?P<rest>[ \t]*,?[ \t]*(?:\#.*)?)$
+    """,
+    re.VERBOSE | re.IGNORECASE | re.MULTILINE,
+)
+# Long base64, such as one line of a private key found by searching. Hexadecimal, like Git's
+# hashes, has no capital letters, so isn't mistaken for it.
+_BASE64 = re.compile(r"(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])[A-Za-z0-9+/]{40,}={0,2}")
+
+
+_PRIVATE_KEY = re.compile(rb"^-----BEGIN [A-Z ]*PRIVATE KEY-----", re.MULTILINE)
+
+
+def holds_private_key(data: bytes) -> bool:
+    return _PRIVATE_KEY.search(data) is not None
+
+
+def is_sensitive_path(path: PurePath | str) -> bool:
+    """Whether a file may hold secrets although its name isn't certain to. Includes `.git`.
+
+    A string must be a relative path with "/" between its parts.
+    """
+    parts = path.split("/") if isinstance(path, str) else path.parts
+    *directories, name = parts or ("",)
+    if any(part.casefold() == ".git" for part in parts):
+        return True
+    if any(_SENSITIVE_DIRECTORY.fullmatch(part) for part in directories):
+        return True
+    return _SENSITIVE_FILE.fullmatch(name) is not None and _TEMPLATE.fullmatch(name) is None
+
+
 def remove_secrets(text: str) -> str:
-    """Replace anything in the format of a well-known kind of key."""
-    return _VALUES.sub(REMOVED, text)
+    """Replace anything that looks like a secret: well-known kinds of key, passwords in URLs,
+    settings named like secrets, and long base64 such as the lines of a private key.
+    """
+    text = _VALUES.sub(REMOVED, text)
+    text = _URL_PASSWORD.sub(rf"\1{REMOVED}", text)
+    text = _SETTING.sub(lambda m: f"{m['name']}{_quoted(m['value'])}{m['rest']}", text)
+    return _BASE64.sub(REMOVED, text)
+
+
+def _quoted(value: str) -> str:
+    quote = value[0] if value[0] in "\"'" else ""
+    return f"{quote}{REMOVED}{quote}"

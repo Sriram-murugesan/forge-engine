@@ -4,7 +4,13 @@ from dataclasses import dataclass
 
 from derrick_engine.checkpoints import Checkpoints
 from derrick_engine.config import Config, PermissionRule, load_api_keys
-from derrick_engine.contracts import ModelCapabilities, ModelRef, TaskOrigin, ToolDefinition
+from derrick_engine.contracts import (
+    ModelCapabilities,
+    ModelRef,
+    Permission,
+    TaskOrigin,
+    ToolDefinition,
+)
 from derrick_engine.execution import ExecutionManager, Undo, create_tools
 from derrick_engine.instructions import InstructionApprovals
 from derrick_engine.memory import MemoryStore
@@ -57,8 +63,13 @@ async def open_engine(config: Config, origin: TaskOrigin) -> AsyncGenerator[Engi
 
     Raises `ConfigError` or `StorageError` if it can't start.
     """
-    sandbox = await Sandbox.detect(config.sandbox.programs)
     permissions = PermissionManager(config.permissions)
+    sandbox = await Sandbox.detect(
+        config.sandbox.programs,
+        share_git=config.sandbox.share_git,
+        share_sensitive=permissions.permission_rule(Permission.FILESYSTEM_SENSITIVE)
+        is PermissionRule.ALLOW,
+    )
     async with (
         create_router(config, load_api_keys(config)) as models,
         await Database.open() as database,

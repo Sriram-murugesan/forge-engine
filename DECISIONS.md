@@ -176,6 +176,21 @@ Permission to run one command isn't permission to run any. `--yes` covers edits,
 covers exactly the same command. This replaces part of 040, and makes existing scripts that rely on
 `--yes` to run commands add `--allow run_command`.
 
+## 045: Commands can't see `.git`
+A secret committed by mistake stays in Git's history, and one only added stays in its objects, where
+nothing can filter it out. Hiding `.git` is the only complete answer. The cost is that commands can't run
+Git, or tools that ask it for a version. The `git` tool, which can't show a file's contents by its hash,
+remains, and `sandbox.share_git` turns it back on.
+
+## 046: Files that may hold secrets need permission each time
+Nothing can tell for sure whether `prod.yaml` holds a password, so guessing either way is wrong. Asking
+every time means the user decides, with the file named. Allowing it in the config only lets commands see
+them, because a config setting isn't a decision about a particular file.
+
+## 047: Secrets are removed from the audit log
+It records what a model asked for, and a model may be tricked into repeating a secret. Arguments are
+cleaned value by value, as some secrets are only recognized at the start of a line.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

@@ -1,8 +1,8 @@
-from pathlib import Path
+from pathlib import Path, PurePath
 
 import pytest
 from derrick_engine.sandbox import REMOVED, Workspace, WorkspaceError, remove_secrets
-from derrick_engine.sandbox.secrets import is_secret_file
+from derrick_engine.sandbox.secrets import is_secret_file, is_sensitive_path
 
 
 @pytest.mark.parametrize(
@@ -81,3 +81,84 @@ class TestValues:
     )
     def test_kept(self, text: str) -> None:
         assert remove_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    ("path", "sensitive"),
+    [
+        ("prod.yaml", True),
+        ("config/production.json", True),
+        ("token_config.yml", True),
+        ("db_password", True),
+        ("app.secrets.toml", True),
+        ("secrets/x.py", True),
+        ("credentials/a.txt", True),
+        (".git/config", True),
+        ("sub/.GIT/HEAD", True),
+        ("products.json", False),
+        ("tokenizer.py", False),
+        ("tokens.py", False),
+        ("private/helpers.py", False),
+        ("prod/main.go", False),
+        ("prod.yaml.example", False),
+        (".github/workflows/ci.yml", False),
+        ("settings.ini", False),
+    ],
+)
+def test_sensitive_names(path: str, sensitive: bool) -> None:
+    assert is_sensitive_path(PurePath(path)) is sensitive
+
+
+class TestSettings:
+    @pytest.mark.parametrize(
+        ("text", "kept"),
+        [
+            ("password: hunter2", "password: "),
+            ("  db_password: 'abc12345'", "  db_password: '"),
+            ('"api_key": "abcdefg",', '"api_key": "'),
+            ("export TOKEN=abcdef123", "export TOKEN="),
+            ("passwd=correcthorse # old", "passwd="),
+            ("url = https://me:hunter2@example.com/r.git", "url = https://me:"),
+        ],
+    )
+    def test_removed(self, text: str, kept: str) -> None:
+        cleaned = remove_secrets(text)
+        assert cleaned.startswith(kept + REMOVED)
+        assert "hunter2" not in cleaned
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "token = get_token()",
+            "secret = settings.SECRET_KEY",
+            "password = request.form['password']",
+            "PASSWORD = None",
+            "key: abcdefgh",
+            "commit " + "a1b2c3d4" * 5,
+            "https://example.com/a:b",
+        ],
+    )
+    def test_code_is_kept(self, text: str) -> None:
+        assert remove_secrets(text) == text
+
+    def test_lines_of_a_key(self) -> None:
+        line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7"
+        assert remove_secrets(f"id:2:{line}") == f"id:2:{REMOVED}"
+
+
+class TestOtherNames:
+    def test_hard_link_to_a_secret(self, tmp_path: Path) -> None:
+        (tmp_path / ".env").write_text("SECRET")
+        (tmp_path / "notes.txt").hardlink_to(tmp_path / ".env")
+        with pytest.raises(WorkspaceError, match="secrets"):
+            Workspace(tmp_path).read("notes.txt", 100)
+
+    def test_hard_link_to_an_ordinary_file(self, tmp_path: Path) -> None:
+        (tmp_path / "a").write_text("fine")
+        (tmp_path / "b").hardlink_to(tmp_path / "a")
+        assert Workspace(tmp_path).read("b", 100) == b"fine"
+
+    def test_private_key_with_an_ordinary_name(self, tmp_path: Path) -> None:
+        (tmp_path / "id").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n")
+        with pytest.raises(WorkspaceError, match="secrets"):
+            Workspace(tmp_path).read("id", 100)

@@ -10,22 +10,20 @@ from pathlib import Path
 from uuid import uuid4
 
 from derrick_engine.config import config_dir
-from derrick_engine.instructions import WORKSPACE_FILE
-from derrick_engine.sandbox.secrets import is_secret_file, is_secret_path
+from derrick_engine.sandbox.errors import WorkspaceError
+from derrick_engine.sandbox.scan import PROTECTED_NAMES, PROTECTED_PATHS, scan
+from derrick_engine.sandbox.secrets import (
+    holds_private_key,
+    is_secret_file,
+    is_secret_path,
+    is_sensitive_path,
+)
 from derrick_engine.storage import data_dir
-
-# Changing these could run code outside the sandbox, or give Derrick new instructions.
-PROTECTED_NAMES = frozenset({".git"})
-PROTECTED_PATHS = frozenset({Path(WORKSPACE_FILE)})
 
 # Full of files that nobody wrote, so not worth searching.
 UNINTERESTING = frozenset({".git", ".mypy_cache", ".venv", "__pycache__", "node_modules", "venv"})
 
 _SYSTEM_DIRECTORIES = ("/bin", "/boot", "/dev", "/etc", "/lib", "/proc", "/run", "/sys", "/usr")
-
-
-class WorkspaceError(Exception):
-    """A path cannot be used. The message is safe to show."""
 
 
 class Workspace:
@@ -60,12 +58,26 @@ class Workspace:
             # O_NONBLOCK, because opening a pipe would otherwise wait forever.
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
             with os.fdopen(os.open(name, flags, dir_fd=parent), "rb") as file:
-                if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                info = os.fstat(file.fileno())
+                if not stat.S_ISREG(info.st_mode):
                     raise WorkspaceError(f"{path} is not a file")
                 data = file.read(max_bytes + 1)
         if len(data) > max_bytes:
             raise WorkspaceError(f"{path} is larger than {max_bytes:,} bytes")
+        # Another name for a file that holds secrets, or a key in a file with an ordinary name.
+        if holds_private_key(data) or (
+            info.st_nlink > 1 and (info.st_dev, info.st_ino) in scan(self.root).secret_identities
+        ):
+            raise WorkspaceError(f"{path} holds secrets, so only the user can open it")
         return data
+
+    def is_sensitive(self, path: str) -> bool:
+        """Whether a file may hold secrets, so needs permission to read. False if unusable."""
+        try:
+            relative = self._locate(path)
+        except WorkspaceError:
+            return False  # reading it will fail anyway
+        return is_sensitive_path(relative) or is_sensitive_path(Path(path))
 
     def write(self, path: str, data: bytes) -> None:
         """Create or replace a file, and any directories it needs.

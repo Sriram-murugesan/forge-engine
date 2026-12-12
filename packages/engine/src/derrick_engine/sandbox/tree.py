@@ -13,16 +13,10 @@ from typing import BinaryIO, Literal
 from uuid import uuid4
 
 from derrick_engine.contracts import Contract
+from derrick_engine.sandbox.errors import WorkspaceError
+from derrick_engine.sandbox.scan import PROTECTED_NAMES, PROTECTED_PATHS, Identity
 from derrick_engine.sandbox.secrets import is_secret_path
-from derrick_engine.sandbox.workspace import (
-    PROTECTED_NAMES,
-    PROTECTED_PATHS,
-    Workspace,
-    WorkspaceError,
-)
-
-type Identity = tuple[int, int]
-"""A file's device and inode."""
+from derrick_engine.sandbox.workspace import Workspace
 
 type Read = Callable[[str, os.stat_result, BinaryIO], str]
 """Takes an open file's path and details, and returns what identifies its contents."""

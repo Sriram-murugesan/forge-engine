@@ -1,6 +1,6 @@
 """Changing part of a file's text."""
 
-from derrick_engine.sandbox.workspace import WorkspaceError
+from derrick_engine.sandbox.errors import WorkspaceError
 
 
 def replace_text(text: str, old: str, new: str, *, everywhere: bool = False) -> str:

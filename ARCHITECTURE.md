@@ -145,7 +145,7 @@ agent.
 
 | Tool | Permission | By default |
 |---|---|---|
-| `list_files`, `find_files`, `read_file` | `filesystem.read` | Allowed, in the workspace |
+| `list_files`, `find_files`, `read_file` | `filesystem.read` | Allowed, in the workspace. Reading a [sensitive file](#secrets) always asks |
 | `search_files`, `git` | `filesystem.read` | Allowed. Only exist if the sandbox works |
 | `edit_file`, `write_file` | `filesystem.write` | Asks, showing the difference |
 | `run_command` | `process.execute`, `filesystem.destroy` | Asks. Only exists if the sandbox works |
@@ -170,6 +170,8 @@ or the files can't be saved, it doesn't run.
    else from that tool.
 5. A call that couldn't be undone also needs `filesystem.irreversible`. That is always asked about,
    whatever the config or earlier answers say. `derrick run`, which can't ask, refuses.
+6. Reading or editing a [sensitive file](#secrets) also needs `filesystem.sensitive`, which is always
+   asked about too. `derrick run` refuses.
 
 `derrick run --yes` covers tools that change files, but none that run commands. Those must be named, with
 `--allow run_command`.
@@ -295,7 +297,7 @@ their JSON Schema.
 | **Dangerous commands** | Permission check for each different command, then a checkpoint, then the sandbox. No sandbox, no terminal tools |
 | **Web page reaches the terminal** through the extension | The host limits browser tasks to browser-safe tools, whatever the client asks for |
 | **Escaping the workspace** by `..` or symlinks | Resolve and check the real path, then open it without following links |
-| **Stealing secrets** | The sandbox sees no API keys, and nothing in the home directory but development tools. Files that usually hold secrets can't be read, and well-known kinds of key are removed from what tools return. Secrets are kept out of logs, errors and events. Keys are only sent over HTTPS or to this machine |
+| **Stealing secrets** | See [Secrets](#secrets). The sandbox sees no API keys, and nothing in the home directory but development tools. Keys are only sent over HTTPS or to this machine |
 | **Malicious repository** changes a provider's URL to collect keys | Config and `.env` are never read from the workspace |
 | **Sending data out** | No network in the sandbox by default. Network tools need permission |
 | **Other extensions** contacting the host | The native host manifest allows only Derrick's extension ID |
@@ -310,23 +312,45 @@ command has no network, environment variables or sight of other processes, and e
 killed when it ends. From the home directory it sees only programs: well-known development tools, and
 directories listed in `sandbox.programs`.
 
-**Secrets.** Files that usually hold secrets, such as `.env` and private keys, look empty to commands
-and can't be read or replaced by the file tools. `sandbox/secrets.py` lists them.
+**Git.** Commands can't see `.git`, because its history can hold secrets that were removed long ago,
+or never committed at all. Git's own commands therefore don't work in them; the `git` tool does instead.
+`sandbox.share_git: true` in the config gives commands `.git` back.
 
 **Limits.** A command may use a quarter of the machine's memory (at most 4 GB), half its CPU, 512
 processes and 512 MB of temporary files. It can't write a file over 1 GB, and is stopped if it
 leaves less than 1 GB of disk space. `systemd-run` applies the memory and process limits to the
 whole command. Without systemd, the memory limit is for each process instead.
 
-Every `.git` and the workspace's `DERRICK.md` are read-only. Otherwise a command could add a Git hook, which
+The workspace's `DERRICK.md` is read-only, and so is `.git` for the `git` tool. Otherwise a command could add a Git hook, which
 would run outside the sandbox the next time the user ran `git`, or give Derrick new instructions.
 
 What it does **not** do:
 
-- Recognize every secret. One in an ordinary file, in no well-known format, looks like other text.
-  Neither does it hide `.git`, so a secret that was once committed can be found there.
+- Recognize every secret. See [Secrets](#secrets).
 - Protect other files that run later, such as build scripts. Review changes before running them.
 - Stop a command creating a `.git` where there wasn't any.
+
+### Secrets
+
+`sandbox/secrets.py` decides what is a secret. There are three kinds of protection:
+
+| Kind | Such as | File tools | Commands, search and `git` |
+|---|---|---|---|
+| **Secret** | `.env`, `id_rsa`, `.ssh/`; any file holding a private key; other names (hard links) for these | Never read or changed | Look empty |
+| **Sensitive**: the name suggests secrets, in a settings file | `prod.yaml`, `credentials/`, `db_password`, anything in `.git` | Read only with permission, asked every time | Look empty, unless the config says `filesystem.sensitive: allow`. The `git` tool leaves out their changes |
+| **Ordinary** | Everything else | As usual | As usual |
+
+Whatever is read, Derrick removes what looks like a secret before the model, the audit log or an error
+message sees it: well-known kinds of key, passwords in URLs, settings named like secrets
+(`password: x`, `"api_key": "x"`), and long base64 such as the lines of a private key.
+
+It can't catch everything:
+
+- A secret in an ordinary file, under an ordinary name (`login: x`) and in no well-known format.
+  Once a sensitive file has been allowed, those reach the model.
+- A hard link to a secret file outside the workspace.
+- Secrets in files Derrick wrote out itself, such as test output.
+- What the user's own approved commands print, if they put secrets in an unrecognized form.
 
 If it isn't available, tools that run code stay disabled. macOS and Windows
 therefore have no terminal tools until a sandbox is added for them.

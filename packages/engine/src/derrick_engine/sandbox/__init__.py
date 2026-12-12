@@ -1,10 +1,17 @@
 """Keeps tools inside the user's workspace."""
 
 from derrick_engine.sandbox.edits import replace_text
+from derrick_engine.sandbox.errors import WorkspaceError
 from derrick_engine.sandbox.sandbox import CommandResult, Sandbox, find_hidden
-from derrick_engine.sandbox.secrets import REMOVED, SECRET_PATTERNS, remove_secrets
-from derrick_engine.sandbox.tree import Entry, Identity, Read, Tree
-from derrick_engine.sandbox.workspace import Workspace, WorkspaceError
+from derrick_engine.sandbox.scan import Identity
+from derrick_engine.sandbox.secrets import (
+    REMOVED,
+    SECRET_PATTERNS,
+    is_sensitive_path,
+    remove_secrets,
+)
+from derrick_engine.sandbox.tree import Entry, Read, Tree
+from derrick_engine.sandbox.workspace import Workspace
 
 __all__ = [
     "REMOVED",
@@ -18,6 +25,7 @@ __all__ = [
     "Workspace",
     "WorkspaceError",
     "find_hidden",
+    "is_sensitive_path",
     "remove_secrets",
     "replace_text",
 ]

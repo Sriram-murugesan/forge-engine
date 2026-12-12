@@ -100,7 +100,7 @@ class ExecutionManager:
                 status=status,
                 output=remove_secrets(output.text) if output else "",
                 truncated=output.truncated if output else False,
-                error=error,
+                error=remove_secrets(error) if error else None,
                 duration_seconds=monotonic() - start,
             )
 
@@ -128,6 +128,7 @@ class ExecutionManager:
 
         paths = tool.paths_changed(arguments)
         definition = await self._check_undoable(task, tool.definition, workspace, paths)
+        definition = await self._check_sensitive(definition, workspace, tool.paths_read(arguments))
         answer = await self._permissions.authorize(
             task, definition, json.dumps(values, sort_keys=True), context.request_permission
         )
@@ -170,6 +171,17 @@ class ExecutionManager:
             raise
         await self._audit.record_result(entry_id, outcome)
         return outcome
+
+    async def _check_sensitive(
+        self, definition: ToolDefinition, workspace: Workspace | None, paths: Sequence[str]
+    ) -> ToolDefinition:
+        """Reading a file that may hold secrets needs another permission."""
+        if workspace is None or not paths:
+            return definition
+        if not any(await asyncio.to_thread(lambda: [workspace.is_sensitive(p) for p in paths])):
+            return definition
+        needed = definition.permissions | {Permission.FILESYSTEM_SENSITIVE}
+        return definition.model_copy(update={"permissions": needed})
 
     async def _check_undoable(
         self,
@@ -255,10 +267,11 @@ class ExecutionManager:
             session_id=task.session_id,
             origin=task.origin.value,
             tool=call.name,
-            arguments=call.arguments_json,
+            # Not what the model sees, but secrets in it are best kept out of the log.
+            arguments=_without_secrets(call.arguments_json),
             decision=decision,
             decided_by=by.value,
-            error=error,
+            error=remove_secrets(error) if error else None,
         )
         await self._audit.record_decision(entry)
         return entry.id
@@ -276,6 +289,25 @@ async def _finish(work: Coroutine[Any, Any, None]) -> None:
 
 async def _open(task: AgentTask) -> Workspace | None:
     return await asyncio.to_thread(Workspace, task.workspace) if task.workspace else None
+
+
+def _without_secrets(arguments: str) -> str:
+    """Remove secrets from each value, as some are only recognized at the start of a line."""
+    try:
+        values = json.loads(arguments)
+    except (ValueError, RecursionError):
+        return remove_secrets(arguments)
+
+    def clean(value: Any) -> Any:
+        if isinstance(value, str):
+            return remove_secrets(value)
+        if isinstance(value, dict):
+            return {remove_secrets(key): clean(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [clean(item) for item in value]
+        return value
+
+    return json.dumps(clean(values))
 
 
 def _explain(exc: ValidationError) -> str:
