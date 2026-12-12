@@ -69,12 +69,12 @@ published without the maintainer's approval. Before a release:
 3. Build: `uv build --package derrick-engine -o dist && uv build --package derrick-cli -o dist`.
 4. Look at what is in each file in `dist/`, and install it in a clean environment:
    `uv tool install --find-links dist derrick-cli`, then `derrick --version` and `derrick doctor`.
-5. In CHANGELOG.md, give the Unreleased section the version and date. For the first release, remove
-   the README's note that Derrick isn't on PyPI yet, replace the
-   **[contact to be decided before release]** placeholder in CODE_OF_CONDUCT.md with a real private
-   contact, and turn on GitHub's private vulnerability reporting, which SECURITY.md relies on.
-6. Once that is merged into `main`, tag the merge commit with the version and push the tag:
-   `git tag v1.0.0rc1 && git push origin v1.0.0rc1`.
+5. In CHANGELOG.md, give the Unreleased section the version and date, and keep the README's status
+   note true. Before 1.0.0, replace the **[contact to be decided before release]** placeholder in
+   CODE_OF_CONDUCT.md with a real private contact, and turn on GitHub's private vulnerability
+   reporting, which SECURITY.md relies on.
+6. Once that is merged into `main`, tag it with the version and push the tag, for example
+   `git tag v1.0.0 origin/main && git push origin v1.0.0`.
 
 Pushing the tag starts `.github/workflows/release.yml`. It checks that the tag is on `main` and
 matches both versions, then builds and installs the packages. It publishes them to TestPyPI, and
@@ -92,6 +92,9 @@ the repository's name, so do this again if it is ever renamed:
 2. In the repository's settings, under Environments, create `testpypi` and `pypi`. Give `pypi`
    yourself as a required reviewer, so that each release waits for you to try it from TestPyPI
    first, and allow only tags matching `v*` to use both environments.
+
+The publishers of both projects must be exactly the same on each site. If they differ in any
+field, PyPI gives each upload permission for only one of the projects, and the other is refused.
 
 ## Pull requests
 
