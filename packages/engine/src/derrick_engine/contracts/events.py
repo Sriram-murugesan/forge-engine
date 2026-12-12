@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field, TypeAdapter
 from derrick_engine.contracts._base import Contract, NonEmptyStr, new_id, utc_now
 from derrick_engine.contracts.commands import PermissionDecision
 from derrick_engine.contracts.execution import ExecutionResult
-from derrick_engine.contracts.model import TokenUsage
+from derrick_engine.contracts.model import ProviderErrorKind, TokenUsage
 from derrick_engine.contracts.tools import Permission, ToolCall
 
 
@@ -118,6 +118,8 @@ class TaskFailed(_Event):
     type: Literal["task_failed"] = "task_failed"
     reason: FailureReason
     message: NonEmptyStr
+    provider_error: ProviderErrorKind | None = None
+    """For `PROVIDER_ERROR`, what kind, so an interface can say what to do about it."""
 
 
 class TaskCancelled(_Event):

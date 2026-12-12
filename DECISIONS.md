@@ -219,6 +219,22 @@ unknown keys by randomness alone mistakes names in code for keys, so a token mus
 upper case, lower case and digits more than words do. This was measured, not guessed, and is still
 not complete, which is documented.
 
+## 053: Upgrading the database: copied first, one transaction, never deleted
+Users keep their conversations across versions. A copy is made before each upgrade, so a mistake in
+one can be undone by hand. The upgrade itself is one transaction, so being killed halfway leaves the
+old database. A damaged database is reported, with how to keep it, never deleted or replaced: it may
+be the only copy of the user's work.
+
+## 054: A used-up allowance and a missing model are not retried
+Providers send both as ordinary errors, often 429 or 404. Retrying wastes the user's time and, for a
+quota, may cost money. They are told apart by the provider's message, which is only used to decide
+the kind.
+
+## 055: Secret patterns check candidates in code
+Conditions written into a regular expression as look-aheads made it scan a long line again from every
+position. A 100,000 character answer from a model took minutes. Each pattern now finds candidates in
+one pass, and code checks them.
+
 ## Open questions
 
 - **Ollama's `truncate` and `shift` options** should make prompts that are too long fail instead

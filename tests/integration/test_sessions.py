@@ -10,7 +10,11 @@ from derrick_engine.contracts import (
     CancelTask,
     FailureReason,
     Message,
+    ProviderError,
+    ProviderErrorKind,
     TaskCancelled,
+    TaskCompleted,
+    TaskFailed,
     TaskOrigin,
     TextDelta,
     ToolCall,
@@ -20,6 +24,7 @@ from derrick_engine.contracts import (
 from derrick_engine.instructions import InstructionApprovals
 from derrick_engine.sessions import SessionError, SessionStore
 from derrick_engine.storage import Database
+from sqlalchemy import text
 
 from tests.integration.test_runtime import Harness, calls, failure, forever, says
 
@@ -222,3 +227,50 @@ class TestApprovals:
             assert not source.is_approved(tmp_path, "text2")
             assert not source.is_approved(tmp_path, "old")
             assert not source.is_approved(tmp_path / "other", "text")
+
+
+class TestProviderFailures:
+    """A model call can fail after tools have run. They must not run again, nor be lost."""
+
+    async def test_retrying_the_model_does_not_run_tools_again(
+        self, tmp_path: Path, store: SessionStore
+    ) -> None:
+        down = ProviderError(ProviderErrorKind.UNAVAILABLE, "down")
+        harness = Harness(
+            tmp_path, calls("ok"), down, down, says("done"), attempts=3, sessions=store
+        )
+        events = await harness.run()
+        assert isinstance(events[-1], TaskCompleted)
+        assert harness.tools.ran == ["ok"]
+        assert len(harness.model.requests) == 4
+
+    async def test_work_is_kept_and_can_be_continued(
+        self, tmp_path: Path, store: SessionStore
+    ) -> None:
+        used_up = ProviderError(ProviderErrorKind.QUOTA_EXHAUSTED, "p: HTTP 402")
+        first = Harness(tmp_path, calls("ok"), used_up, says("never"), attempts=3, sessions=store)
+        events = await first.run("start")
+        assert isinstance(events[-1], TaskFailed)
+        assert events[-1].provider_error is ProviderErrorKind.QUOTA_EXHAUSTED
+        assert len(first.model.requests) == 2  # not retried
+        assert [message.role for message in await store.load("s")] == ["user", "assistant", "tool"]
+
+        second = Harness(tmp_path, says("carried on"), sessions=store)
+        events = await second.run("go on")
+        assert isinstance(events[-1], TaskCompleted)
+        assert second.tools.ran == []
+        roles = [message.role for message in second.model.requests[0].messages]
+        assert roles == ["system", "user", "assistant", "tool", "user"]
+
+    async def test_saving_can_fail_without_losing_what_was_saved(
+        self, tmp_path: Path, store: SessionStore, database: Database
+    ) -> None:
+        """Such as when the disk is full. SQLite reports it like this when a database can't grow."""
+        await Harness(tmp_path, says("one"), sessions=store).run("first")
+        async with database.engine.begin() as connection:
+            pages = await connection.scalar(text("PRAGMA page_count"))
+            await connection.execute(text(f"PRAGMA max_page_count = {pages}"))
+        events = await Harness(tmp_path, says("x" * 100_000), sessions=store).run("second")
+        assert failure(events) is FailureReason.SESSION
+        assert "cannot save" in str(events[-1])
+        assert [message.content for message in await store.load("s")] == ["first", "one"]

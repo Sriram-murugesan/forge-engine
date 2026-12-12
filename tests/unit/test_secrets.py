@@ -1,3 +1,4 @@
+import time
 from pathlib import Path, PurePath
 
 import pytest
@@ -210,3 +211,32 @@ class TestMoreSecrets:
         remember_secrets(["plainkeyvalue99", "short"])
         assert remove_secrets("x=plainkeyvalue99;") == f"x={REMOVED};"
         assert remove_secrets("too short to matter") == "too short to matter"
+
+
+class TestSpeed:
+    """Patterns that look ahead can scan a long line again from every position: minutes."""
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "x" * 200_000,
+            "X" * 200_000,
+            "1" * 200_000,
+            "sk-" * 70_000,
+            "a." * 100_000,
+            "SG." * 70_000,
+            "password" * 25_000,
+            "api_key=" + "a" * 200_000,
+            "a://b:" * 35_000,
+            "eyJa." * 40_000,
+        ],
+        ids=lambda text: text[:8],
+    )
+    def test_long_lines(self, text: str) -> None:
+        start = time.monotonic()
+        remove_secrets(text)
+        assert time.monotonic() - start < 1
+
+    def test_long_names(self) -> None:
+        name = "MY_APPLICATION_SPECIFIC_PRODUCTION_DATABASE_PASSWORD"
+        assert remove_secrets(f"{name}=hunter2horse") == f"{name}={REMOVED}"

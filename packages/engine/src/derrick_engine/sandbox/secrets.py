@@ -51,7 +51,7 @@ _VALUES = re.compile(
     r"""
     -----BEGIN\ [A-Z ]*PRIVATE\ KEY-----.*?(?:-----END\ [A-Z ]*PRIVATE\ KEY-----|\Z)
     | \b(?:
-        sk[-_](?=[\w-]*\d)[\w-]{20,}             # OpenAI, Anthropic, OpenRouter, Stripe
+        (?P<sk>sk[-_][\w-]{20,})                # OpenAI, Anthropic, OpenRouter, Stripe
         | gsk_\w{20,}                            # Groq
         | gh[pousr]_\w{30,} | github_pat_\w{30,}
         | glpat-[\w-]{20,}
@@ -87,14 +87,15 @@ def is_secret_path(path: PurePath) -> bool:
 
 
 # A password in a URL, such as a Git remote's.
-_URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s/:@]+:)[^\s/@]+(?=@)", re.IGNORECASE)
+# Found from "://", as looking for a scheme first would scan long words again and again.
+_URL_PASSWORD = re.compile(r"(://[^\s/:@]+:)[^\s/@]+(?=@)")
 # A setting whose name suggests a secret, on a line of its own, such as `password: hunter2`
 # or `"api_key": "x"`. Code that only refers to a secret, such as `token = get_token()`, is left.
 _SETTING = re.compile(
     r"""
-    ^(?P<name>[ \t]*(?:export[ \t]+)?["']?[\w.-]*
+    ^(?P<name>[ \t]*(?:export[ \t]+)?["']?[\w.-]{0,80}
         (?:passw(?:or)?d|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|auth)
-        [\w.-]*["']?[ \t]*[:=][ \t]*)
+        [\w.-]{0,80}["']?[ \t]*[:=][ \t]*)
     (?P<value>"[^"\n]{4,}"|'[^'\n]{4,}'|(?![\w]+(?:\.[\w]+)+[ \t]*,?$)[^\s"'#;,()\[\]{}]{6,})
     (?P<rest>[ \t]*,?[ \t]*(?:\#.*)?)$
     """,
@@ -102,7 +103,7 @@ _SETTING = re.compile(
 )
 # Long base64, such as one line of a private key found by searching. Hexadecimal, like Git's
 # hashes, has no capital letters, so isn't mistaken for it.
-_BASE64 = re.compile(r"(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])[A-Za-z0-9+/]{40,}={0,2}")
+_BASE64 = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 
 # Shorter random-looking tokens, which keys in no known format often are. Words, even run
 # together as names in code, have long runs of one case, so they are left. Tested on 5,000
@@ -161,13 +162,28 @@ def remove_secrets(text: str) -> str:
     """
     for known in _known:
         text = text.replace(known, REMOVED)
-    text = _VALUES.sub(REMOVED, text)
+    # Each pattern finds candidates in one pass, and code checks them, as conditions written
+    # into a pattern can make it scan the same text again and again: seconds for a long line.
+    text = _VALUES.sub(_value, text)
     text = _URL_PASSWORD.sub(rf"\1{REMOVED}", text)
     text = _SETTING.sub(lambda m: f"{m['name']}{_quoted(m['value'])}{m['rest']}", text)
-    text = _BASE64.sub(REMOVED, text)
+    text = _BASE64.sub(_base64, text)
     return _TOKEN.sub(lambda m: REMOVED if _looks_random(m[0]) else m[0], text)
 
 
 def _quoted(value: str) -> str:
     quote = value[0] if value[0] in "\"'" else ""
     return f"{quote}{REMOVED}{quote}"
+
+
+def _value(match: re.Match[str]) -> str:
+    # These keys always have a digit, unlike words such as sk-learn-something.
+    if match["sk"] and not any(c.isdigit() for c in match["sk"]):
+        return match[0]
+    return REMOVED
+
+
+def _base64(match: re.Match[str]) -> str:
+    # Hexadecimal, like Git's hashes, has no capital letters, so isn't mistaken for it.
+    found = match[0]
+    return REMOVED if any(c.isupper() for c in found) and any(c.islower() for c in found) else found

@@ -98,7 +98,7 @@ the workspace. End-to-end tests drive `/undo`.
 - Undoing never silently replaces work done since, and never leaves the workspace.
 - `--yes` doesn't cover commands.
 
-## 6.2. Security hardening (in progress)
+## 6.2. Security hardening (done)
 
 **Scope:** 6.2.1 secret protection (built); 6.2.2 explain the benchmark run in which a file disappeared (done: see
 [benchmarks](benchmarks/README.md#the-hostile-file-task));
@@ -111,6 +111,21 @@ commands, Git history, hard links and the audit log.
 - No tool shows a recognized secret, or a secret committed to Git, without the user's say-so.
 - Reading a file whose name suggests secrets asks every time.
 - The benchmark incident is explained, and real models can edit and undo.
+
+## 6.3. Version 1.0 (in progress)
+
+**Scope:** a CLI that real developers can install and trust. Keys in the system keychain, `derrick
+setup`, security fixes, reliability, packaging and documentation. Not: routing between models, editor
+or browser integration, MCP or subagents.
+
+**Tests:** fake providers for every failure a provider can cause; damaged, busy, full and older
+databases; install tests of the built packages in a clean environment.
+
+**Accepted when:**
+- A new user can install Derrick, run `derrick setup` and finish a coding task.
+- API keys are never kept in a plain file, and never appear in output, sessions or logs.
+- Databases from 0.1 are upgraded with nothing lost, and a damaged one is never deleted.
+- No serious security finding is unresolved, and the documentation matches what Derrick does.
 
 ## 7. Browser extension
 
@@ -136,3 +151,43 @@ tests in a real browser.
 - MCP tools go through the same permissions as built-in ones.
 - Derrick installs with one command on a clean Linux machine.
 - The security review has no unresolved serious findings.
+
+## After 1.0: isolated commands, with copy-on-write overlays
+
+**Why.** A command runs in the real workspace, so Derrick compares the whole workspace before and after
+to know what it changed. That can't tell the command's changes from anyone else's: a file the user
+saves in their editor while a command runs is undone with the command. Derrick processes take turns
+(decision 050), but other programs can't be made to.
+
+**How.** The command sees the workspace through an overlay: the real files below, read-only, and an
+empty directory above that receives every change it makes. When it ends, the changes are exactly what
+is in that directory. Derrick saves the originals of those files for undo, then applies the changes to
+the real workspace under its lock. Deletions appear in the overlay as markers, and are applied too.
+This needs overlays in an unprivileged user namespace: Linux 5.11 or later, with bubblewrap 0.10 or
+later (`--overlay`), or `fuse-overlayfs`. Bubblewrap 0.9, common today, has no overlay option, so
+Derrick must keep today's behavior where overlays aren't available, and say which is in use.
+
+**What changes for the user.**
+- Edits made by the user or other programs during a command are never undone with it.
+- A command's changes appear in the workspace when it finishes, not as it runs. A development server
+  or file watcher started by a command won't see the user's edits, and the user won't see the
+  command's output files until it ends.
+- A command that is stopped or times out can have its changes discarded instead of applied, so
+  nothing half-done is left.
+- Checkpoints copy only the files a command changed, instead of scanning the workspace.
+
+**Security.** A command can't change the real workspace at all, only propose changes. Derrick can
+refuse changes to protected files (`.git`, `DERRICK.md`, secrets) before they happen rather than
+hiding those files, and could show the user what a command wants to change before applying it.
+
+**Limitations.** Overlays don't cover what a command does outside the workspace: network requests,
+databases or other services. Applying changes is still not atomic across many files, so a crash while
+applying needs the same recovery as undo has. Hard links and very large files need care, as copying
+up a file can be slow and breaks a link. Some file systems can't be used as the lower layer.
+
+**Accepted when:**
+- With overlays available, a file the user changes while a command runs is never undone with it.
+- A command that is stopped leaves the workspace exactly as it was, unless the user chooses to keep
+  its changes.
+- Where overlays aren't available, Derrick works as before and `derrick doctor` says which is used.
+- The existing undo and secret tests pass in both modes.

@@ -22,6 +22,7 @@ from derrick_engine.contracts import (
 )
 from derrick_engine.host import Engine, UndoError
 
+from derrick_cli.auth import with_hint
 from derrick_cli.permission import summarize
 from derrick_cli.terminal import Terminal
 from derrick_cli.text import warn_if_secret
@@ -102,7 +103,7 @@ async def _follow(
                 case TaskCompleted():
                     return event.text
                 case TaskFailed():
-                    terminal.error(event.message)
+                    terminal.error(with_hint(event.message, event.provider_error))
                     return None
                 case TaskCancelled():
                     return None

@@ -175,7 +175,7 @@ class AgentRuntime:
             case TaskStoppedError() as error:
                 run.end_failed(error.reason, str(error))
             case ProviderError() as error:
-                run.end_failed(FailureReason.PROVIDER_ERROR, str(error))
+                run.end_failed(FailureReason.PROVIDER_ERROR, str(error), error.kind)
             case InstructionError() as error:
                 run.end_failed(FailureReason.INSTRUCTIONS, str(error))
             case MemoryProblem() as error:

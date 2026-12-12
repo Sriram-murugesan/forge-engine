@@ -20,9 +20,13 @@ from derrick_cli.terminal import Terminal
 
 _HINTS = {
     ProviderErrorKind.AUTHENTICATION: "To check your API keys: derrick auth status",
-    ProviderErrorKind.RATE_LIMITED: (
-        "Too many requests, or your account's allowance is used up. Wait, or check your account."
+    ProviderErrorKind.RATE_LIMITED: "Too many requests. Wait a little, then try again.",
+    ProviderErrorKind.QUOTA_EXHAUSTED: (
+        "Your account's credits or allowance are used up. Check your account, or choose another "
+        "model: derrick models use PROVIDER/MODEL"
     ),
+    ProviderErrorKind.MODEL_NOT_FOUND: "To see the models you can use: derrick models list",
+    ProviderErrorKind.CONTEXT_TOO_LONG: "Start a new conversation, or ask about less at once.",
     ProviderErrorKind.TIMEOUT: "It didn't answer in time. Try again later.",
     ProviderErrorKind.UNAVAILABLE: "Check your internet connection, or try again later.",
 }
@@ -30,8 +34,12 @@ _HINTS = {
 
 def explain(error: ProviderError) -> str:
     """A provider's error, and what the user can do about it."""
-    hint = _HINTS.get(error.kind)
-    return f"{error}. {hint}" if hint else str(error)
+    return with_hint(str(error), error.kind)
+
+
+def with_hint(message: str, kind: ProviderErrorKind | None) -> str:
+    hint = _HINTS.get(kind) if kind else None
+    return f"{message}. {hint}" if hint else message
 
 
 def describe_key(

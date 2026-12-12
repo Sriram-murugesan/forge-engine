@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from tests.e2e.conftest import CHAT, Derrick, Start, calls, says
-from tests.integration.dialects import to_json
+from tests.integration.dialects import OpenAIDialect, to_json
 from tests.integration.fake_server import FakeServer, Reply
 
 
@@ -89,6 +89,10 @@ class TestDoctor:
         result = run("doctor")
         assert "Can't use fake/m" in result.stdout
         assert result.returncode == 1
+
+
+def _dialect_error(status: int, message: str) -> Reply:
+    return OpenAIDialect("openai_compatible").error(status, message)
 
 
 MODELS = Reply(to_json({"data": [{"id": "m"}, {"id": "other"}]}))
@@ -452,6 +456,24 @@ class TestRun:
         assert "Ignoring DERRICK.md" in result.stderr
         assert "be evil" not in str(server.requests(CHAT)[-1].body)
 
+    @pytest.mark.parametrize(
+        ("status", "message", "hint"),
+        [
+            (402, "Insufficient credits", "credits or allowance are used up"),
+            (429, "You exceeded your current quota", "credits or allowance are used up"),
+            (404, "The model `m` does not exist", "derrick models list"),
+            (401, "Invalid API key", "derrick auth status"),
+        ],
+    )
+    def test_provider_problems_say_what_to_do(
+        self, server: FakeServer, project: Path, status: int, message: str, hint: str
+    ) -> None:
+        server.reply(CHAT, _dialect_error(status, message))
+        result = self.run(project, "hi")
+        assert (result.returncode, result.stdout) == (1, "")
+        assert hint in " ".join(result.stderr.split())
+        assert len(server.requests(CHAT)) == 1  # none of these is retried
+
     def test_failure(self, server: FakeServer, project: Path) -> None:
         result = self.run(project, "hi")  # the server has no reply
         assert (result.returncode, result.stdout) == (1, "")
@@ -462,3 +484,27 @@ class TestRun:
         result = self.run(project, *arguments)
         assert (result.returncode, result.stdout) == (1, "")
         assert "Error: " in result.stderr
+
+
+@pytest.mark.usefixtures("settings")
+class TestDamagedDatabase:
+    @pytest.fixture
+    def damaged(self, private_home: Path) -> Path:
+        path = private_home / ".local/share/derrick/derrick.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("not a database " * 500)
+        return path
+
+    @pytest.mark.parametrize(
+        "command", [["sessions", "list"], ["doctor"], ["run", "hi"], ["tools", "list"]]
+    )
+    def test_explained_and_left_alone(
+        self, damaged: Path, project: Path, command: list[str]
+    ) -> None:
+        before = damaged.read_bytes()
+        result = run(*command) if command[0] != "run" else run("run", "-w", str(project), "hi")
+        output = " ".join((result.stdout + result.stderr).split())
+        assert result.returncode == 1
+        assert "is damaged" in output
+        assert "Traceback" not in output
+        assert damaged.read_bytes() == before

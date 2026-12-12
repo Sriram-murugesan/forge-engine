@@ -205,13 +205,15 @@ class TestEveryProvider:
         [
             (400, K.INVALID_REQUEST),
             (401, K.AUTHENTICATION),
-            (402, K.INVALID_REQUEST),
+            (402, K.QUOTA_EXHAUSTED),
             (403, K.AUTHENTICATION),
             (404, K.INVALID_REQUEST),
             (408, K.TIMEOUT),
             (409, K.INVALID_REQUEST),
+            (413, K.CONTEXT_TOO_LONG),
             (429, K.RATE_LIMITED),
             (500, K.UNAVAILABLE),
+            (502, K.UNAVAILABLE),
             (503, K.UNAVAILABLE),
             (504, K.TIMEOUT),
         ],
@@ -223,6 +225,43 @@ class TestEveryProvider:
         assert str(status) in str(error)
         assert ("went wrong" in str(error)) == (status != 401)
         assert len(setup.sent) == 1
+
+    @pytest.mark.parametrize(
+        ("status", "message", "kind"),
+        [
+            (429, "You exceeded your current quota, please check your plan", K.QUOTA_EXHAUSTED),
+            (429, "Rate limit exceeded: free-models-per-day", K.QUOTA_EXHAUSTED),
+            (429, "Insufficient credits", K.QUOTA_EXHAUSTED),
+            (429, "Too many requests, slow down", K.RATE_LIMITED),
+            (
+                404,
+                "The model `gone` does not exist or you do not have access to it",
+                K.MODEL_NOT_FOUND,
+            ),
+            (404, "model 'gone' not found", K.MODEL_NOT_FOUND),
+            (400, "gone is not a valid model ID", K.MODEL_NOT_FOUND),
+            (400, "messages must not be empty", K.INVALID_REQUEST),
+            (404, "no such route", K.INVALID_REQUEST),
+        ],
+    )
+    async def test_what_went_wrong_is_told_apart(
+        self, setup: Setup, status: int, message: str, kind: ProviderErrorKind
+    ) -> None:
+        """A used-up allowance or a missing model won't be fixed by retrying soon."""
+        setup.reply(setup.dialect.error(status, message))
+        error = await setup.fail(attempts=3)
+        assert error.kind is kind
+        assert len(setup.sent) == (3 if kind is K.RATE_LIMITED else 1)
+
+    async def test_certificate_failure(self, setup: Setup) -> None:
+        """Speaking TLS to a server that doesn't is like a certificate it can't check."""
+        setup.dialect.describe_model(setup.server)
+        url = setup.server.url.replace("http://", "https://")
+        base_url = setup.dialect.settings["base_url"].format(url=url)
+        async with setup.router(base_url=base_url.replace("{", "{{").replace("}", "}}")) as router:
+            with pytest.raises(ProviderError) as caught:
+                await router.list_models("p")
+        assert caught.value.kind is K.UNAVAILABLE
 
     async def test_error_page_instead_of_json(self, setup: Setup) -> None:
         setup.reply(Reply(b"<html>bad gateway</html>", status=502, content_type="text/html"))

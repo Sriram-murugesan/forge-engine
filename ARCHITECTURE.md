@@ -112,6 +112,25 @@ database after each step, so being killed loses at most one. They can include fi
 the user can read the database. Each belongs to one kind of interface, so a conversation that a web
 page influenced can't continue in the terminal.
 
+If a model call fails after tools have run, their results are already saved, and continuing the
+conversation carries on from them. A retried model call never runs a tool again: tools only run once
+a complete response has arrived.
+
+### The database
+
+`~/.local/share/derrick/derrick.db`, readable only by the user. Its version is SQLite's `user_version`.
+Opening it:
+
+1. refuses a database from a newer Derrick, without changing it;
+2. for an older one, checks it isn't damaged, copies it to `derrick.db.N.backup` (N being its version),
+   then upgrades it in one transaction, which is also what keeps two processes from upgrading at once.
+   If anything fails, or Derrick is killed, the database is as it was.
+
+Derrick never deletes, replaces or repairs the database. If it is damaged, busy for more than five
+seconds, on a full disk or can't be written, Derrick says which, and how to keep it while starting
+afresh. Python's `sqlite3` commits changes to tables at once, outside any transaction, so upgrades use
+a connection of their own that doesn't.
+
 ### Long conversations
 
 Before each call, `context` estimates whether the conversation fits the model's window, leaving room
@@ -253,6 +272,18 @@ The router:
 
 Config can correct any of these for a model. Adapters turn every failure into a
 `ProviderError`. Models' reasoning text is ignored for now.
+
+| Kind | From | Retried |
+|---|---|---|
+| Authentication | 401, 403, no key | No |
+| Quota used up | 402, or 429 whose message mentions quota, credits, billing or a daily limit | No |
+| Rate limited | Other 429s | Yes, waiting longer |
+| Model not found | 404 or 400 whose message says the model doesn't exist | No |
+| Context too long | 413, or a message saying so | The runtime shortens the conversation |
+| Timeout, unavailable | 408, 5xx, connection failures including TLS | Yes |
+| Invalid request or response | Other 4xx, unreadable responses | Responses: by the runtime |
+
+`TaskFailed` carries the kind, so interfaces can say what to do about it.
 
 ## Contracts
 

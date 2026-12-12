@@ -41,6 +41,7 @@ from derrick_engine.sessions import SessionError
 from rich.table import Table
 from rich.text import Text
 
+from derrick_cli.auth import with_hint
 from derrick_cli.input import InputBox, choose, search
 from derrick_cli.markdown import MarkdownStream
 from derrick_cli.models import UsageError, parse_model
@@ -361,7 +362,7 @@ class Chat:
                 terminal.say("\nThis chat is getting long, so Derrick summarized the start.", "dim")
             case TaskFailed():
                 self._keep_unfinished()
-                terminal.error(event.message)
+                terminal.error(with_hint(event.message, event.provider_error))
             case TaskCancelled():
                 self._keep_unfinished()
                 terminal.say("\nStopped.", "yellow")

@@ -96,8 +96,12 @@ class TaskRun:
     def end_completed(self, text: str) -> None:
         self._end(TaskStatus.COMPLETED, TaskCompleted, text=text)
 
-    def end_failed(self, reason: FailureReason, message: str) -> None:
-        self._end(TaskStatus.FAILED, TaskFailed, reason=reason, message=message)
+    def end_failed(
+        self, reason: FailureReason, message: str, kind: ProviderErrorKind | None = None
+    ) -> None:
+        self._end(
+            TaskStatus.FAILED, TaskFailed, reason=reason, message=message, provider_error=kind
+        )
 
     def end_cancelled(self) -> None:
         self._end(TaskStatus.CANCELLED, TaskCancelled)
